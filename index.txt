@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ギフトびん</title>
+<meta name="claude:search" content="TikTok LIVE 用のオーバーレイ。ギフトが届くと、ピンクのガラスのキノコのびんのふたが開き、ギフトのアイコンが落ちてたまっていく。満タンになるとふたが飛んで、ギフトが画面いっぱいにあふれる。ためしのボタンで動きを見られる。">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, sans-serif; }
+  body.green { background: #00ff00; }
+  body.preview { background: linear-gradient(160deg, #3b2a4a, #1d1b33 60%, #2b1f3a); }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .ui { position: absolute; pointer-events: none; }
+  #toasts { display: flex; flex-direction: column; align-items: center; gap: 6px; transform: translate(-50%, -100%); }
+  .toast { background: rgba(255,255,255,.92); color: #c2185b; font-weight: 800; padding: 6px 14px; border-radius: 999px; box-shadow: 0 3px 10px rgba(0,0,0,.25); white-space: nowrap; max-width: 80vw; overflow: hidden; text-overflow: ellipsis; animation: tin .35s ease-out, tout .5s ease-in forwards; animation-delay: 0s, var(--life, 3.2s); }
+  .toast b { color: #6a1b9a; }
+  @keyframes tin { from { opacity: 0; transform: translateY(10px) scale(.8); } to { opacity: 1; transform: none; } }
+  @keyframes tout { to { opacity: 0; transform: translateY(-8px); } }
+  #count { transform: translate(-50%, -50%); background: rgba(255,255,255,.9); color: #ad1457; font-weight: 800; padding: 3px 14px; border-radius: 999px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  #count small { color: #7b1fa2; font-weight: 700; margin-left: .5em; }
+  #banner { transform: translate(-50%, -50%) scale(0); color: #fff; font-weight: 900; text-align: center; white-space: nowrap; text-shadow: 0 0 6px #ff4f9a, 0 0 18px #ff4f9a, 0 4px 0 #b0125b; transition: transform .35s cubic-bezier(.3,1.6,.5,1); line-height: 1.15; }
+  #banner.on { transform: translate(-50%, -50%) scale(1); }
+  #banner small { display: block; font-size: .45em; letter-spacing: .05em; }
+  #status { left: 8px; bottom: 6px; font-size: 12px; color: #fff; text-shadow: 0 1px 2px #000; opacity: .75; }
+  #test { position: absolute; left: 8px; top: 8px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 360px; }
+  #test button { font: inherit; font-size: 13px; font-weight: 700; border: 0; border-radius: 10px; padding: 7px 10px; background: rgba(255,255,255,.9); color: #ad1457; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+  #test button.sub { color: #555; }
+  /* setup screen */
+  #setup { position: absolute; inset: 0; overflow: auto; background: #fff5fa; color: #333; display: none; }
+  #setup .box { max-width: 640px; margin: 0 auto; padding: 24px 18px 60px; }
+  #setup h1 { color: #c2185b; font-size: 22px; margin: 0 0 6px; }
+  #setup p { line-height: 1.6; margin: 6px 0; }
+  #setup label { display: block; margin: 14px 0 4px; font-weight: 700; }
+  #setup input[type=text], #setup select { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 10px; border: 1px solid #e3b8cc; border-radius: 10px; background: #fff; }
+  #setup .row { display: flex; gap: 10px; } #setup .row > div { flex: 1; }
+  #setup .chk { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  #setup textarea { width: 100%; box-sizing: border-box; height: 90px; font: 13px/1.4 monospace; border-radius: 10px; border: 1px solid #e3b8cc; padding: 8px; }
+  #setup .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  #setup button, #setup a.btn { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 14px; background: #e91e63; color: #fff; cursor: pointer; text-decoration: none; }
+  #setup .warn { background: #fff3cd; border-radius: 10px; padding: 8px 10px; font-size: 14px; }
+  #setup .note { color: #777; font-size: 13px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="toasts" class="ui"></div>
+<div id="count" class="ui"></div>
+<div id="banner" class="ui"></div>
+<div id="status" class="ui"></div>
+<div id="test" hidden></div>
+
+<div id="setup"><div class="box">
+  <h1>ギフトびん（OBS 用）</h1>
+  <p>ギフトが届くと、キノコのびんにギフトのアイコンが落ちてたまっていきます。下で URL を作って、OBS のブラウザソースに貼ってください。</p>
+  <label>受け取り方</label>
+  <select id="fSrc">
+    <option value="tikfinity">TikFinity（配信するパソコンで TikFinity を起動しておく）</option>
+    <option value="euler">Euler Stream（キーが必要）</option>
+  </select>
+  <label>TikTok のユーザー名（@ のあと）</label>
+  <input id="fUser" type="text" placeholder="例: aochan_live" autocomplete="off">
+  <div id="keyBox" hidden>
+    <label>Euler Stream のキー</label>
+    <input id="fKey" type="text" autocomplete="off">
+    <p class="warn">キーは URL の中に入ります。URL を画面に映したり、人に送ったりしないでください。</p>
+  </div>
+  <div class="row">
+    <div><label>びんの大きさ</label><select id="fSize"><option value="0.45">小</option><option value="0.6" selected>中</option><option value="0.8">大</option><option value="0.95">特大</option></select></div>
+    <div><label>置く場所</label><select id="fPos"><option value="bc">下のまん中</option><option value="bl">左下</option><option value="br">右下</option><option value="c">まん中</option></select></div>
+  </div>
+  <div class="row">
+    <div><label>満タンになったら</label><select id="fFull"><option value="overflow">ふたが外れて画面にあふれる</option><option value="reset">お祝いして空にする</option><option value="keep">満タンのまま</option></select></div>
+    <div><label>アイコン</label><select id="fIcons"><option value="tiktok">届いたギフトの画像（ないときはオリジナル）</option><option value="own">いつもオリジナル</option></select></div>
+  </div>
+  <label class="chk"><input id="fTest" type="checkbox"> 左上にためしのボタンを出す</label>
+  <label class="chk"><input id="fGreen" type="checkbox"> 背景を緑にする（クロマキー用）</label>
+  <label>OBS に貼る URL</label>
+  <textarea id="fOut" readonly></textarea>
+  <div class="btns"><button id="fCopy">URL をコピー</button><a class="btn" id="fDemo" href="?demo=1&amp;test=1">ためしに動かす</a></div>
+  <p class="note">記録（たまったアイコンと合計）は OBS のブラウザの中に、ユーザー名ごとに残ります。消すときは URL に reset=1 をつけて一度開き、そのあと reset=1 を外してください。</p>
+</div></div>
+
+<script src="tiktok-direct.js"></script>
+<script>
+(function(){
+'use strict';
+// ---------- settings ----------
+const Q = new URLSearchParams(location.search);
+const PREVIEW = !!window.GIFTJAR_PREVIEW;
+const P = (k, d) => (Q.has(k) ? Q.get(k) : (PREVIEW && window.GIFTJAR_PREVIEW[k] !== undefined ? String(window.GIFTJAR_PREVIEW[k]) : d));
+const numP = (k, d, lo, hi) => { const n = parseFloat(P(k, d)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const SRC = (P('src', '') || '').toLowerCase();
+const USER = (P('user', '') || '').replace(/^@/, '').toLowerCase();
+const DEMO = P('demo', '0') === '1';
+const TEST = P('test', '0') === '1';
+const SIZE = numP('size', 0.6, 0.15, 1.5);
+const POS = P('pos', 'bc');
+const FULL = ['reset', 'keep'].includes(P('full', 'overflow')) ? P('full', 'overflow') : 'overflow';
+const ICONS = P('icons', 'tiktok') === 'own' ? 'own' : 'tiktok';
+const GLASS = numP('glass', 0.2, 0, 1);
+const ISIZE = numP('isize', 0.7, 0.3, 2.5);
+const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
+const MAXB = Math.round(numP('max', 700, 100, 3000));         // icons on screen at once; the oldest fade out
+const MINC = Math.round(numP('min', 1, 1, 100000));
+const LIKES = Math.round(numP('likes', 0, 0, 100000));
+const LABEL = P('label', '1') !== '0';
+const NAMES = P('names', '1') !== '0';
+const STATUS = P('status', '1') !== '0';
+const KEEP = P('keep', (SRC && USER) ? '1' : '0') === '1' && !DEMO && !PREVIEW;
+const STORE = 'giftjar:' + (USER || 'local');
+if (P('bg', '') === 'green') document.body.classList.add('green');
+if (PREVIEW) document.body.classList.add('preview');
+if (P('reset', '0') === '1') { try { localStorage.removeItem(STORE); } catch {} }
+
+// ---------- setup screen ----------
+if (!SRC && !DEMO && !PREVIEW && !TEST){
+  const $ = id => document.getElementById(id);
+  $('setup').style.display = 'block';
+  const base = location.href.split('?')[0].split('#')[0];
+  function build(){
+    $('keyBox').hidden = $('fSrc').value !== 'euler';
+    const u = new URLSearchParams();
+    u.set('src', $('fSrc').value);
+    u.set('user', $('fUser').value.trim().replace(/^@/, '').toLowerCase());
+    if ($('fSrc').value === 'euler') u.set('key', $('fKey').value.trim());
+    if ($('fSize').value !== '0.6') u.set('size', $('fSize').value);
+    if ($('fPos').value !== 'bc') u.set('pos', $('fPos').value);
+    if ($('fFull').value !== 'overflow') u.set('full', $('fFull').value);
+    if ($('fIcons').value !== 'tiktok') u.set('icons', $('fIcons').value);
+    if ($('fTest').checked) u.set('test', '1');
+    if ($('fGreen').checked) u.set('bg', 'green');
+    $('fOut').value = base + '?' + u.toString();
+  }
+  document.querySelectorAll('#setup input, #setup select').forEach(el => el.addEventListener('input', build));
+  $('fCopy').onclick = () => { $('fOut').select(); try { navigator.clipboard.writeText($('fOut').value); } catch { document.execCommand('copy'); } $('fCopy').textContent = 'コピーしました'; setTimeout(() => $('fCopy').textContent = 'URL をコピー', 1500); };
+  build();
+  return;
+}
+
+// ---------- jar geometry (in the image's own pixels, 1254 x 1254) ----------
+const IW = 1254, IH = 1254, TOP = 330;             // room above the jar for the lid to lift
+const WW = IW, WH = IH + TOP;
+const NECK = 596;                                   // inside top of the body
+const LID_CUT = 586;                                // lid = rows above this
+const WALL = 30;                                    // glass thickness
+// outer edge of the body, measured from the picture every 20 rows
+const EDGE = [[580,253,996],[600,251,998],[620,246,1003],[640,239,1011],[660,230,1019],[680,220,1029],[700,210,1039],[720,201,1048],[740,191,1058],[760,181,1068],[780,173,1076],[800,165,1085],[820,157,1092],[840,149,1100],[860,144,1106],[880,138,1111],[900,133,1116],[920,129,1120],[940,127,1122],[960,125,1124],[980,124,1125],[1000,124,1124],[1020,126,1123],[1040,128,1121],[1060,132,1116],[1080,138,1110],[1100,145,1104],[1120,154,1094],[1140,165,1083],[1160,179,1070],[1180,194,1054],[1200,215,1032]];
+function edgeAt(y){
+  if (y <= EDGE[0][0]) return [EDGE[0][1] + WALL, EDGE[0][2] - WALL];
+  for (let i = 1; i < EDGE.length; i++){
+    if (y <= EDGE[i][0]){ const a = EDGE[i-1], b = EDGE[i], t = (y - a[0]) / (b[0] - a[0]); return [a[1] + (b[1]-a[1])*t + WALL, a[2] + (b[2]-a[2])*t - WALL]; }
+  }
+  const z = EDGE[EDGE.length-1]; return [z[1] + WALL, z[2] - WALL];
+}
+function edgeOutAt(y){ const e = edgeAt(y); return [e[0] - WALL, e[1] + WALL]; }
+const floorAt = x => { const t = (x - 627) / 430; return 1182 - 22 * t * t; };
+const OPEN_L = 283, OPEN_R = 966;                   // inside of the neck
+
+// ---------- canvas / layout ----------
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let S = 1, OX = 0, OY = 0, DPR = 1, SL = 0, SR = 1254, SB = 1584;
+function layout(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  const vw = innerWidth, vh = innerHeight;
+  cv.width = Math.round(vw * DPR); cv.height = Math.round(vh * DPR);
+  S = Math.min((vh * SIZE) / WH, (vw * 0.98) / WW);
+  const w = WW * S, h = WH * S, m = Math.min(vw, vh) * 0.02;
+  OX = POS === 'bl' ? m : POS === 'br' ? vw - w - m : (vw - w) / 2;
+  OY = POS === 'c' ? (vh - h) / 2 : vh - h - m;
+  SL = -OX / S; SR = (vw - OX) / S; SB = (vh - OY) / S;
+  const fs = Math.max(11, 40 * S);
+  const tb = document.getElementById('toasts'); tb.style.left = (OX + w/2) + 'px'; tb.style.top = (OY + 60 * S) + 'px'; tb.style.fontSize = fs + 'px';
+  const cn = document.getElementById('count'); cn.style.left = (OX + w/2) + 'px'; cn.style.top = (OY + (TOP + 1215) * S) + 'px'; cn.style.fontSize = fs + 'px'; cn.style.display = LABEL ? '' : 'none';
+  const bn = document.getElementById('banner'); bn.style.left = (OX + w/2) + 'px'; bn.style.top = (OY + (TOP + 820) * S) + 'px'; bn.style.fontSize = (fs * 2.6) + 'px';
+}
+addEventListener('resize', layout);
+
+// ---------- pictures ----------
+const jarImg = new Image(); let jarReady = false;
+jarImg.onload = () => { jarReady = true; };
+jarImg.src = 'jar.webp';
+
+// original icons, drawn here (no outside artwork)
+// drawn at 320px so even the biggest icons stay sharp
+function mk(draw){ const c = document.createElement('canvas'); c.width = c.height = 320; const g = c.getContext('2d'); g.translate(160, 160); g.scale(2, 2); draw(g); return c; }
+function shine(g, r){ const s = g.createRadialGradient(-r*.35, -r*.4, 0, -r*.35, -r*.4, r*.7); s.addColorStop(0, 'rgba(255,255,255,.85)'); s.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = s; g.beginPath(); g.arc(-r*.3, -r*.35, r*.55, 0, 7); g.fill(); }
+function heartPath(g, r){ g.beginPath(); g.moveTo(0, r*.85); g.bezierCurveTo(-r*1.25, -r*.05, -r*.75, -r*1.05, 0, -r*.45); g.bezierCurveTo(r*.75, -r*1.05, r*1.25, -r*.05, 0, r*.85); g.closePath(); }
+function starPath(g, r){ g.beginPath(); for (let i = 0; i < 10; i++){ const a = -Math.PI/2 + i * Math.PI/5, rr = i % 2 ? r*.45 : r; g.lineTo(Math.cos(a)*rr, Math.sin(a)*rr); } g.closePath(); }
+function fillGrad(g, r, c1, c2){ const gr = g.createLinearGradient(0, -r, 0, r); gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr; }
+const OWN = {
+  heart: ['#ff7eb6', '#ff3d86', '#ff9a8b'].map(c => mk(g => { heartPath(g, 70); fillGrad(g, 70, '#fff', c); g.fill(); fillGrad(g, 70, c, c); g.globalAlpha = .85; g.fill(); g.globalAlpha = 1; g.lineWidth = 5; g.strokeStyle = 'rgba(150,20,70,.55)'; g.stroke(); shine(g, 60); })),
+  star: ['#ffd54f', '#ffb74d', '#fff176'].map(c => mk(g => { starPath(g, 74); fillGrad(g, 74, '#fffbe6', c); g.fill(); g.lineWidth = 5; g.strokeStyle = 'rgba(170,100,0,.6)'; g.lineJoin = 'round'; g.stroke(); shine(g, 55); })),
+  box: [['#64b5f6','#ff80ab'], ['#ba68c8','#ffee58'], ['#4db6ac','#ff8a65'], ['#f06292','#fff59d'], ['#7986cb','#80deea']].map(([b, rb]) => mk(g => {
+    g.lineJoin = 'round';
+    fillGrad(g, 70, '#fff', b); g.fillStyle = b; g.beginPath(); g.roundRect(-58, -22, 116, 84, 12); g.fill(); g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.28)'; g.stroke();
+    g.beginPath(); g.roundRect(-66, -44, 132, 30, 10); g.fill(); g.stroke();
+    g.fillStyle = rb; g.fillRect(-11, -44, 22, 106); g.fillRect(-58, 8, 116, 0);
+    g.beginPath(); g.ellipse(-24, -56, 24, 14, -0.5, 0, 7); g.ellipse(24, -56, 24, 14, 0.5, 0, 7); g.fill(); g.stroke();
+    g.beginPath(); g.arc(0, -48, 11, 0, 7); g.fill(); g.stroke();
+    shine(g, 50);
+  })),
+  gem: ['#b388ff', '#80d8ff', '#ff80ab'].map(c => mk(g => {
+    g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(-50, -40); g.lineTo(50, -40); g.lineTo(72, -10); g.lineTo(0, 70); g.lineTo(-72, -10); g.closePath();
+    fillGrad(g, 70, '#ffffff', c); g.fill(); g.lineWidth = 5; g.strokeStyle = 'rgba(40,0,90,.45)'; g.stroke();
+    g.beginPath(); g.moveTo(-72, -10); g.lineTo(72, -10); g.moveTo(-20, -40); g.lineTo(-30, -10); g.lineTo(0, 70); g.lineTo(30, -10); g.lineTo(20, -40); g.lineWidth = 3; g.strokeStyle = 'rgba(255,255,255,.7)'; g.stroke();
+  })),
+  crown: [mk(g => {
+    g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(-66, 46); g.lineTo(-70, -30); g.lineTo(-34, 4); g.lineTo(0, -52); g.lineTo(34, 4); g.lineTo(70, -30); g.lineTo(66, 46); g.closePath();
+    fillGrad(g, 60, '#fff6c2', '#ffb300'); g.fill(); g.lineWidth = 6; g.strokeStyle = 'rgba(140,80,0,.7)'; g.stroke();
+    g.fillStyle = '#ff4081'; for (const [x, y] of [[-70,-34],[0,-58],[70,-34]]) { g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.stroke(); }
+    g.fillStyle = '#7c4dff'; g.beginPath(); g.arc(0, 18, 12, 0, 7); g.fill();
+    shine(g, 55);
+  })]
+};
+function ownIcon(per){
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  if (per >= 1000) return pick(OWN.crown);
+  if (per >= 100) return pick(OWN.gem);
+  if (per >= 10) return pick(OWN.box);
+  if (per >= 2) return pick(OWN.star);
+  return pick(OWN.heart);
+}
+// pictures TikTok sends with the gift (https only)
+const remote = new Map();
+// TikTok's picture URLs often name a smaller copy (~tplv-…resize…); ask for the original first,
+// and go back to the URL as sent if that doesn't load
+function fullSize(url){ const u = url.replace(/~tplv-[^/?#]*?(\.(png|webp|jpe?g|image))/i, '~tplv-obj$1'); return u !== url ? u : null; }
+function remoteIcon(url){
+  if (!url || !/^https:\/\/[^\s"'<>()]+$/.test(url)) return null;
+  let r = remote.get(url);
+  if (!r){
+    if (remote.size > 80) remote.delete(remote.keys().next().value);
+    r = {im: null, ok: false, bad: false};
+    const tries = [fullSize(url), url].filter(Boolean);
+    const next = () => {
+      const src = tries.shift(); if (!src){ r.bad = true; return; }
+      const im = new Image(); im.referrerPolicy = 'no-referrer';
+      im.onload = () => { if (im.naturalWidth > 0){ r.im = shrink(im); r.ok = true; } else next(); };
+      im.onerror = next; im.src = src;
+    };
+    next(); remote.set(url, r);
+  }
+  return r.bad ? null : r;
+}
+// keep one clean 320px square copy (shrunk in halves), so the picture doesn't blur or shimmer when drawn small
+function shrink(im){
+  let w = im.naturalWidth, h = im.naturalHeight, src = im;
+  while (Math.max(w, h) > 640){ const c = document.createElement('canvas'); c.width = Math.ceil(w / 2); c.height = Math.ceil(h / 2); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); src = c; w = c.width; h = c.height; }
+  const out = document.createElement('canvas'); out.width = out.height = 320; const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+  const k = Math.min(320 / w, 320 / h, Math.max(1, 320 / Math.max(w, h)));
+  const dw = w * k, dh = h * k; g.drawImage(src, (320 - dw) / 2, (320 - dh) / 2, dw, dh);
+  return out;
+}
+
+// ---------- state ----------
+const bodies = [];      // {x,y,px,py,r,rot,pic,url,coins,born,fade,touched}
+const sparks = [];
+const queue = [];       // icons waiting to drop
+let total = 0, cups = 0, likeBank = 0;
+let lid = 0, lidV = 0, lidWant = 0, lidHold = 0;
+let jig = 0, jigV = 0;
+let phase = 'fill', phaseT = 0, fullT = 0, lidOff = null, lidGone = false;
+const listeners = {};
+const emit = (n, d) => (listeners[n] || []).forEach(f => { try { f(d); } catch (e) { console.warn(e); } });
+
+// size follows the gift's coins: 1 → small, 10 → about 2x, 100 → 3x, 1000 → 4x, 30000 → 5.7x
+const radiusFor = per => Math.min(130, 21.5 * (1 + 1.1 * Math.log10(Math.max(1, per)))) * ISIZE;
+
+function addBody(o, x, y, settle){
+  const r = o.r;
+  const b = {x, y, px: x - (settle ? 0 : (Math.random() - .5) * 4), py: y - (settle ? 0 : 2), r, rot: Math.random() * 6.28, spin: (Math.random() - .5) * .15, pic: o.pic || null, url: o.url || null, own: o.own || null, coins: o.coins || 1, born: performance.now(), fade: 0, touched: !!settle};
+  bodies.push(b);
+  let alive = 0; for (const z of bodies) if (!z.fade) alive++;
+  while (alive > MAXB){ const old = bodies.find(z => !z.fade && z.out) || bodies.find(z => !z.fade); if (!old) break; old.fade = 0.001; alive--; }
+  return b;
+}
+
+// one gift → some icons in the queue
+function gift(e){
+  const coins = Math.max(0, Math.floor(e.coins || 0)); if (coins < MINC) return;
+  const count = Math.max(1, Math.floor(e.count || 1));
+  total += coins;
+  const n = MAXPER > 0 ? Math.min(MAXPER, count) : count;
+  const per = coins / count;
+  const r = radiusFor(per);
+  const url = ICONS === 'tiktok' ? e.giftImage : null;
+  for (let i = 0; i < n; i++) queue.push({r, url, per, coins: coins / n, ownKey: null});
+  if (NAMES) toast(e.nickname || e.userId || '', e.giftName || '', count, coins);
+  updateCount(); save();
+  emit('gift', {nickname: e.nickname, giftName: e.giftName, coins, count});
+}
+function likes(e){
+  if (!LIKES) return;
+  likeBank += e.likeCount || 1;
+  while (likeBank >= LIKES){ likeBank -= LIKES; queue.push({r: 20 * ISIZE, url: null, per: 1, coins: 0, like: true}); }
+}
+
+// ---------- labels ----------
+const toastBox = document.getElementById('toasts');
+function toast(name, giftName, count, coins){
+  const el = document.createElement('div'); el.className = 'toast';
+  const nm = document.createElement('b'); nm.textContent = (name || 'だれか').slice(0, 20) + 'さん';
+  el.appendChild(nm);
+  el.appendChild(document.createTextNode(' ' + (giftName ? giftName.slice(0, 20) : 'ギフト') + (count > 1 ? ' ×' + count : '') + ' ありがとう！'));
+  toastBox.appendChild(el);
+  while (toastBox.children.length > 3) toastBox.firstChild.remove();
+  setTimeout(() => el.remove(), 4000);
+}
+const countEl = document.getElementById('count');
+function updateCount(){
+  countEl.textContent = total.toLocaleString('ja-JP') + ' コイン';
+  if (cups > 0){ const s = document.createElement('small'); s.textContent = '満タン ' + cups + '回'; countEl.appendChild(s); }
+}
+const banner = document.getElementById('banner');
+function showBanner(on){ if (on){ banner.textContent = ''; banner.appendChild(document.createTextNode('満タン！')); const s = document.createElement('small'); s.textContent = FULL === 'overflow' ? 'あふれちゃう！ギフトありがとう！' : 'ギフトありがとう！'; banner.appendChild(s); } banner.classList.toggle('on', on); }
+const statusEl = document.getElementById('status');
+function setStatus(t){ statusEl.textContent = STATUS ? t : ''; }
+
+// ---------- saving ----------
+let saveT = 0;
+function save(){ if (!KEEP) return; clearTimeout(saveT); saveT = setTimeout(() => {
+  try {
+    const list = bodies.filter(b => !b.fade).slice(-MAXB).map(b => ({r: Math.round(b.r * 10) / 10, c: Math.round(b.coins * 100) / 100, u: b.url || undefined, k: b.own ? b.own : undefined, x: Math.round(b.x), y: Math.round(b.y), o: Math.round(b.rot * 100) / 100, m: b.out ? 1 : undefined}));
+    localStorage.setItem(STORE, JSON.stringify({v: 1, total, cups, list, over: phase === 'over' ? 1 : undefined}));
+  } catch {}
+}, 800); }
+function load(){
+  if (!KEEP) return;
+  let d; try { d = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { d = null; }
+  if (!d || d.v !== 1) return;
+  total = Math.max(0, +d.total || 0); cups = Math.max(0, +d.cups || 0);
+  for (const s of (Array.isArray(d.list) ? d.list : [])){
+    const r = Math.min(90, Math.max(10, +s.r || 26));
+    const out = s.m === 1 && FULL === 'overflow';
+    const x = +s.x || 627, y = out ? (+s.y || TOP + 1100) : Math.min(TOP + 1170, Math.max(TOP + NECK + r, +s.y || TOP + 1100));
+    const b = addBody({r, coins: +s.c || 1, url: typeof s.u === 'string' ? s.u : null}, x, y, true);
+    b.out = out;
+    b.rot = +s.o || 0; b.own = pickOwnKey(s.k, b.coins);
+  }
+  if (d.over === 1 && FULL === 'overflow'){ phase = 'over'; lidGone = true; }
+  for (let i = 0; i < 240; i++) step(1/60, true);
+}
+// icons are kept by a short key so they look the same after a reload
+function ownKeyFor(per){ const kind = per >= 1000 ? 'crown' : per >= 100 ? 'gem' : per >= 10 ? 'box' : per >= 2 ? 'star' : 'heart'; return kind + ':' + Math.floor(Math.random() * OWN[kind].length); }
+function pickOwnKey(k, per){ if (typeof k === 'string'){ const [a, i] = k.split(':'); if (OWN[a] && OWN[a][+i]) return k; } return ownKeyFor(per); }
+const ownPic = k => { const [a, i] = k.split(':'); return OWN[a][+i]; };
+
+// ---------- physics ----------
+const G = 2900, SUB = 4;
+function step(dt, quick){
+  const h = dt / SUB;
+  for (let s = 0; s < SUB; s++){
+    for (const b of bodies){
+      const vx = (b.x - b.px) * 0.996, vy = (b.y - b.py) * 0.996;
+      b.px = b.x; b.py = b.y;
+      b.x += vx; b.y += vy + G * h * h;
+    }
+    // circles against circles (grid)
+    const cell = 180, grid = new Map();
+    for (let i = 0; i < bodies.length; i++){ const b = bodies[i]; if (b.fade) continue; const k = Math.floor(b.x / cell) + ',' + Math.floor(b.y / cell); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
+    for (let it = 0; it < 2; it++){
+      for (let i = 0; i < bodies.length; i++){
+        const a = bodies[i]; if (a.fade) continue;
+        const cx = Math.floor(a.x / cell), cy = Math.floor(a.y / cell);
+        for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++){
+          const list = grid.get(gx + ',' + gy); if (!list) continue;
+          for (const j of list){ if (j <= i) continue; const b = bodies[j]; if (b.fade) continue;
+            const dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r, d2 = dx*dx + dy*dy;
+            if (d2 >= rr*rr || d2 < 1e-6) continue;
+            const d = Math.sqrt(d2), o = (rr - d) / d, ma = a.r * a.r, mb = b.r * b.r, ta = mb / (ma + mb), tb = ma / (ma + mb);
+            a.x -= dx * o * ta * .9; a.y -= dy * o * ta * .9; b.x += dx * o * tb * .9; b.y += dy * o * tb * .9;
+            // a little friction between touching icons
+            const rvx = (b.x - b.px) - (a.x - a.px), rvy = (b.y - b.py) - (a.y - a.py), nx = dx / d, ny = dy / d, tv = rvx * -ny + rvy * nx;
+            a.px -= -ny * tv * .04 * ta; a.py -= nx * tv * .04 * ta; b.px += -ny * tv * .04 * tb; b.py += nx * tv * .04 * tb;
+            if (!a.touched || !b.touched){ landed(a); landed(b); }
+          }
+        }
+      }
+      for (const b of bodies) if (!b.fade) walls(b);
+    }
+    for (const b of bodies){ b.rot += ((b.x - b.px) / b.r) * .9 + b.spin * (b.touched ? 0 : 1) * .25; }
+  }
+}
+function walls(b){
+  const r = b.r, wy = b.y - TOP;           // jar picture coordinates
+  if (b.out) return outWalls(b);
+  if (phase === 'over' && wy < NECK - r){ b.out = true; return outWalls(b); }
+  const open = lid > 0.25 || phase === 'pour';
+  if (wy < NECK + r * 0.6 && phase !== 'over'){
+    // funnel above the neck: keep icons over the opening
+    if (b.x < OPEN_L + r){ const vx = b.x - b.px; b.x = OPEN_L + r; if (vx < 0) b.px = b.x + vx * .3; }
+    if (b.x > OPEN_R - r){ const vx = b.x - b.px; b.x = OPEN_R - r; if (vx > 0) b.px = b.x + vx * .3; }
+    if (!open && wy > NECK - r * 2.2 && wy < NECK + r * 0.6 && b.touched && phase !== 'pour'){ /* lid closed: nothing new comes in */ }
+    return;
+  }
+  // body walls: check the edge at three heights so curved glass holds the icon
+  let L = -1e9, R = 1e9;
+  for (const f of [-0.7, 0, 0.7]){ const e = edgeAt(wy + r * f); L = Math.max(L, e[0]); R = Math.min(R, e[1]); }
+  if (b.x < L + r){ const vx = b.x - b.px; b.x = L + r; if (vx < 0) b.px = b.x + vx * .25; b.py += (b.y - b.py) * .02; landed(b); }
+  if (b.x > R - r){ const vx = b.x - b.px; b.x = R - r; if (vx > 0) b.px = b.x + vx * .25; b.py += (b.y - b.py) * .02; landed(b); }
+  const fy = floorAt(b.x) + TOP;
+  if (b.y > fy - r){ const vy = b.y - b.py; b.y = fy - r; if (vy > 0) b.py = b.y + vy * .22; b.px += (b.x - b.px) * .08; landed(b); }
+}
+// icons that spilled out: the screen's sides and bottom, and the outside of the jar
+function outWalls(b){
+  const r = b.r;
+  if (b.x < SL + r){ const vx = b.x - b.px; b.x = SL + r; if (vx < 0) b.px = b.x + vx * .3; }
+  if (b.x > SR - r){ const vx = b.x - b.px; b.x = SR - r; if (vx > 0) b.px = b.x + vx * .3; }
+  if (b.y > SB - r){ const vy = b.y - b.py; b.y = SB - r; if (vy > 0) b.py = b.y + vy * .2; b.px += (b.x - b.px) * .1; landed(b); }
+  const wy = b.y - TOP, top = NECK - 8;
+  if (wy + r > top && wy - r < 1250){
+    const e = edgeOutAt(Math.min(1240, Math.max(580, wy)));
+    if (b.x > e[0] - r && b.x < e[1] + r){
+      const dl = b.x - (e[0] - r), dr = (e[1] + r) - b.x, du = wy < 700 ? (wy + r) - top : 1e9;
+      if (du <= dl && du <= dr){ const vy = b.y - b.py; b.y = TOP + top - r; if (vy > 0) b.py = b.y + vy * .2; b.px += (b.x - b.px) * .06; }
+      else if (dl < dr){ const vx = b.x - b.px; b.x = e[0] - r; if (vx > 0) b.px = b.x + vx * .3; }
+      else { const vx = b.x - b.px; b.x = e[1] + r; if (vx < 0) b.px = b.x + vx * .3; }
+      landed(b);
+    }
+  }
+}
+function landed(b){
+  if (b.touched) return; b.touched = true;
+  if (b.coins >= 100){ jigV += Math.min(1.4, 0.25 + b.coins / 2500); }
+  else jigV += 0.03;
+  if (b.coins >= 100) burst(b.x, b.y, 10, b.coins >= 1000 ? '#ffd54f' : '#ff80ab');
+}
+
+// ---------- sparkles ----------
+function burst(x, y, n, color){ for (let i = 0; i < n; i++){ const a = Math.random() * 6.28, sp = 120 + Math.random() * 420; sparks.push({x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 200, t: 0, life: .6 + Math.random() * .6, c: color, s: 6 + Math.random() * 10}); } if (sparks.length > 400) sparks.splice(0, sparks.length - 400); }
+
+// ---------- main loop ----------
+let last = performance.now(), spawnT = 0, acc = 0;
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  // lid: opens while icons are waiting or falling
+  const falling = bodies.some(b => !b.fade && (!b.touched || b.y - TOP < NECK - b.r * 0.4));
+  if (phase === 'over') { lidWant = 0; }
+  else if (queue.length || falling || phase === 'pour') { lidWant = 1; lidHold = 0.6; }
+  else if ((lidHold -= dt) <= 0) lidWant = 0;
+  lidV += ((lidWant - lid) * 70 - lidV * 11) * dt; lid += lidV * dt; lid = Math.max(-0.05, Math.min(1.15, lid));
+  jigV += (-jig * 160 - jigV * 7) * dt; jig += jigV * dt;
+  if (lidOff){ lidOff.vy += 2900 * dt; lidOff.x += lidOff.vx * dt; lidOff.y += lidOff.vy * dt; lidOff.rot += lidOff.vr * dt; if (TOP + 300 + lidOff.y > SB + 900){ lidOff = null; lidGone = true; } }
+
+  // drop the next icon once the lid is up
+  spawnT -= dt;
+  if (queue.length && lid > 0.7 && spawnT <= 0 && phase === 'fill'){
+    // a big combo comes in faster, so every icon gets in
+    const k = queue.length > 200 ? 4 : queue.length > 60 ? 2 : 1;
+    for (let i = 0; i < k && queue.length; i++){
+      const q = queue.shift();
+      const x = 627 + (Math.random() - .5) * (OPEN_R - OPEN_L - q.r * 2 - 40);
+      const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, TOP + 300 - q.r - i * 30, false);
+      b.own = ownKeyFor(q.per); b.py -= 3;
+      burst(x, TOP + 300, 3, '#fff');
+    }
+    spawnT = queue.length > 30 ? 0.04 : 0.1;
+    save();
+  }
+  if (queue.length && spawnT <= 0 && phase === 'over'){
+    // the lid is off: icons shoot out of the jar and spill over the screen
+    const k = queue.length > 200 ? 5 : queue.length > 60 ? 3 : 1;
+    for (let i = 0; i < k && queue.length; i++){
+      const q = queue.shift(), hh = 1 / 60 / SUB;
+      const x = 627 + (Math.random() - .5) * 360, y = TOP + NECK - 60 - q.r;
+      const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, y, false);
+      b.own = ownKeyFor(q.per); b.out = true;
+      const vx = (Math.random() - .5) * 2400, vy = -(1500 + Math.random() * 1500);
+      b.px = x - vx * hh; b.py = y - vy * hh;
+      if (Math.random() < .5) burst(x, y, 2, '#fff');
+    }
+    spawnT = queue.length > 30 ? 0.03 : 0.07;
+    save();
+  }
+  if (phase === 'full' && FULL === 'keep') queue.length = 0;
+
+  acc += dt; let n = 0;
+  while (acc >= 1/60 && n < 3){ step(1/60); acc -= 1/60; n++; }
+  if (n === 3) acc = 0;
+
+  // full?
+  if (phase === 'fill'){
+    const top = bodies.some(b => !b.fade && b.touched && (b.y - TOP) - b.r < NECK + 40 && Math.abs(b.y - b.py) + Math.abs(b.x - b.px) < 1.2);
+    fullT = top ? fullT + dt : 0;
+    if (fullT > 0.8 && FULL === 'overflow'){ phase = 'over'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); setTimeout(() => showBanner(false), 2800); jigV += 1.2; popLid(); burst(627, TOP + 500, 60, '#ff80ab'); burst(627, TOP + 500, 40, '#fff59d'); emit('full', {cups, total}); }
+    else if (fullT > 0.8){ phase = 'full'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); jigV += 1.2; burst(627, TOP + 700, 60, '#ff80ab'); burst(627, TOP + 700, 40, '#fff59d'); emit('full', {cups, total}); }
+  } else if (phase === 'full'){
+    phaseT += dt;
+    if (phaseT < 3.5 && Math.random() < dt * 8) burst(200 + Math.random() * 850, TOP + 650 + Math.random() * 500, 3, Math.random() < .5 ? '#fff' : '#ffd54f');
+    if (phaseT > 4 && FULL === 'reset'){ phase = 'pour'; phaseT = 0; showBanner(false); }
+    if (phaseT > 4 && FULL === 'keep') showBanner(false);
+  } else if (phase === 'pour'){
+    phaseT += dt;
+    // icons float up and pop, one by one
+    let k = 0;
+    for (const b of bodies){ if (!b.fade && Math.random() < dt * 6){ b.fade = 0.001; b.py = b.y + 8 + Math.random() * 6; b.px = b.x + (Math.random() - .5) * 8; } if (!b.fade) k++; }
+    if (k === 0 || phaseT > 6){ for (const b of bodies) if (!b.fade) b.fade = 0.001; phase = 'fill'; fullT = 0; save(); emit('empty', {cups, total}); }
+  }
+  for (let i = bodies.length - 1; i >= 0; i--){
+    const b = bodies[i];
+    if (b.fade){ b.fade += dt * 1.6; b.y -= 140 * dt; if (b.fade >= 1){ if (b.fade < 1.2) burst(b.x, b.y, 3, '#fff'); bodies.splice(i, 1); } }
+  }
+  for (let i = sparks.length - 1; i >= 0; i--){ const p = sparks[i]; p.t += dt; p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= .98; if (p.t > p.life) sparks.splice(i, 1); }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+function drawIcon(b){
+  let pic = null;
+  if (b.url){ const r = remoteIcon(b.url); if (r && r.ok) pic = r.im; }
+  if (!pic) pic = ownPic(b.own || (b.own = ownKeyFor(b.coins)));
+  const a = b.fade ? Math.max(0, 1 - b.fade) : 1;
+  const sc = b.fade ? 1 + b.fade * .4 : Math.min(1, (performance.now() - b.born) / 160 + .3);
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(b.x, b.y); ctx.rotate(b.rot); ctx.scale(sc, sc);
+  const d = b.r * 2.12;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(pic, -d/2, -d/2, d, d);
+  ctx.restore();
+}
+function draw(){
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(S * DPR, 0, 0, S * DPR, OX * DPR, OY * DPR);
+  if (!jarReady) return;
+  // the jar squashes a little when something heavy lands
+  const sq = Math.max(-0.08, Math.min(0.08, jig * 0.05));
+  ctx.save(); ctx.translate(627, TOP + 1240); ctx.scale(1 + sq, 1 - sq); ctx.translate(-627, -(TOP + 1240));
+  // back glass
+  ctx.save(); ctx.beginPath(); ctx.rect(0, TOP + LID_CUT - 12, IW, IH); ctx.clip();
+  ctx.globalAlpha = 0.92; ctx.drawImage(jarImg, 0, TOP, IW, IH); ctx.restore();
+  // icons (inside the glass)
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, IW, TOP + 1235); ctx.clip();
+  for (const b of bodies) if (!b.out) drawIcon(b);
+  ctx.restore();
+  // front glass: tint + shine over the icons
+  ctx.save(); ctx.beginPath(); ctx.rect(0, TOP + LID_CUT - 12, IW, IH); ctx.clip();
+  ctx.globalAlpha = GLASS; ctx.drawImage(jarImg, 0, TOP, IW, IH);
+  ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = GLASS * 0.15; ctx.drawImage(jarImg, 0, TOP, IW, IH);
+  ctx.restore();
+  // lid: lifts and tips while gifts come in
+  const lift = lid * 300, tilt = lid * -0.16 + Math.sin(performance.now() / 120) * 0.012 * Math.max(0, lid);
+  if (!lidOff && !lidGone){
+    ctx.save(); ctx.translate(1150, TOP + LID_CUT - lift); ctx.rotate(tilt); ctx.translate(-1150, -(TOP + LID_CUT));
+    ctx.beginPath(); ctx.rect(0, TOP - 10, IW, LID_CUT + 10); ctx.clip();
+    ctx.drawImage(jarImg, 0, TOP, IW, IH);
+    ctx.restore();
+  }
+  ctx.restore();
+  // icons that spilled out, in front of the jar
+  for (const b of bodies) if (b.out) drawIcon(b);
+  // the lid flying off
+  if (lidOff){
+    ctx.save(); ctx.translate(627 + lidOff.x, TOP + 300 + lidOff.y); ctx.rotate(lidOff.rot); ctx.translate(-627, -(TOP + 300));
+    ctx.beginPath(); ctx.rect(0, TOP - 10, IW, LID_CUT + 10); ctx.clip();
+    ctx.drawImage(jarImg, 0, TOP, IW, IH);
+    ctx.restore();
+  }
+  // sparkles
+  for (const p of sparks){ const a = 1 - p.t / p.life; ctx.globalAlpha = Math.max(0, a); ctx.fillStyle = p.c; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.t * 6); starPath(ctx, p.s * (0.6 + a * .6)); ctx.fill(); ctx.restore(); }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- test buttons / demo ----------
+const NAMES_DEMO = ['もも', 'ぽん太', 'さくら', 'ゆず', 'りん', 'こてつ', 'みかん', 'そら'];
+const GIFTS_DEMO = [['ハート', 1, 1], ['ハート', 1, 10], ['ほし', 5, 1], ['ほし', 5, 3], ['プレゼント', 30, 1], ['プレゼント', 99, 1], ['ほうせき', 299, 1], ['ほうせき', 500, 1], ['おうかん', 1000, 1]];
+const fake = (coins, count, name, gname) => gift({type: 'gift', nickname: name || NAMES_DEMO[Math.floor(Math.random() * NAMES_DEMO.length)], giftName: gname || '', coins: coins * count, count});
+if (TEST || PREVIEW){
+  const box = document.getElementById('test'); box.hidden = false;
+  const btn = (t, f, sub) => { const b = document.createElement('button'); b.textContent = t; if (sub) b.className = 'sub'; b.onclick = f; box.appendChild(b); };
+  btn('1コイン', () => fake(1, 1, null, 'ハート'));
+  btn('1コイン×10連続', () => fake(1, 10, null, 'ハート'));
+  btn('5コイン', () => fake(5, 1, null, 'ほし'));
+  btn('99コイン', () => fake(99, 1, null, 'プレゼント'));
+  btn('500コイン', () => fake(500, 1, null, 'ほうせき'));
+  btn('1000コイン', () => fake(1000, 1, null, 'おうかん'));
+  btn('満タンにする', () => { for (let i = 0; i < 8; i++) setTimeout(() => fake([5, 30, 99][i % 3], 15, null, 'まとめて'), i * 500); }, true);
+  btn('空にする', () => { clearJar(true); }, true);
+}
+function popLid(){ const dir = Math.random() < .5 ? -1 : 1; lidOff = {x: 0, y: 0, vx: dir * (500 + Math.random() * 400), vy: -2400, rot: 0, vr: dir * (3 + Math.random() * 3)}; }
+function clearJar(all){ for (const b of bodies) b.fade = b.fade || 0.001; queue.length = 0; phase = 'fill'; lidOff = null; lidGone = false; lid = 0; lidV = 0; fullT = 0; showBanner(false); if (all){ total = 0; cups = 0; updateCount(); } save(); }
+if (DEMO || PREVIEW){
+  const loop = () => { const g = GIFTS_DEMO[Math.floor(Math.random() * GIFTS_DEMO.length)]; fake(g[1], g[2], null, g[0]); setTimeout(loop, 1400 + Math.random() * 2600); };
+  setTimeout(loop, 800);
+}
+
+// ---------- live ----------
+if (SRC && !PREVIEW){
+  if (!window.TikDirect){ setStatus('tiktok-direct.js が読めませんでした'); }
+  else {
+    const say = {connecting: 'つないでいます…', live: '配信につながりました', app: 'TikFinity につながりました', offline: '配信が始まるのを待っています', closed: 'つなぎ直しています…', noapp: 'TikFinity が見つかりません（起動していますか？）'};
+    TikDirect.connect({src: SRC, user: USER, key: P('key', ''), port: P('port', ''),
+      onStatus: (s, msg) => setStatus(msg || say[s] || s),
+      onEvent: e => { if (e.type === 'gift') gift(e); else if (e.type === 'like') likes(e); }});
+  }
+} else if (DEMO || PREVIEW) setStatus('ためしモード（TikTok にはつないでいません）');
+
+// for later (games built on top of the jar)
+window.giftJar = {
+  add: (coins, count, nickname, giftName, giftImage) => gift({coins, count, nickname, giftName, giftImage}),
+  clear: () => clearJar(true),
+  on: (n, f) => { (listeners[n] = listeners[n] || []).push(f); },
+  state: () => ({total, cups, icons: bodies.filter(b => !b.fade).length, waiting: queue.length, phase})
+};
+
+layout(); load(); updateCount();
+requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+})();
+</script>
+</body>
+</html>
