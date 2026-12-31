@@ -106,7 +106,7 @@ const DRAW = 2.12 + 0.45 * numP('pack', 1, 0, 1.5);
 const ISIZE = numP('isize', 0.6, 0.3, 2.5);
 const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
 const MAXB = Math.round(numP('max', 2500, 100, 6000));         // spilled icons on screen at once; the oldest fade out (icons inside the jar are never removed)
-const VERSION = '2027-01-01a';
+const VERSION = '2027-01-01b';
 const MINC = Math.round(numP('min', 1, 1, 100000));
 const LIKES = Math.round(numP('likes', 0, 0, 100000));
 const LABEL = P('label', '1') !== '0';
@@ -354,7 +354,9 @@ function load(given){
     b.rot = +s.o || 0; b.own = pickOwnKey(s.k, b.coins);
   }
   if (d.over === 1 && FULL === 'overflow'){ phase = 'over'; lidGone = true; }
-  for (let i = 0; i < 240; i++) step(1/60, true);
+  // icons were saved at rest, so they start asleep where they were; only a small jar is shaken into place, so a big one loads at once
+  for (const b of bodies){ b.sleep = true; b.still = 0; b.px = b.x; b.py = b.y; }
+  if (bodies.length <= 300){ for (const b of bodies) b.sleep = false; for (let i = 0; i < 240; i++) step(1/60, true); }
 }
 // icons are kept by a short key so they look the same after a reload
 function ownKeyFor(per){ const kind = per >= 1000 ? 'crown' : per >= 100 ? 'gem' : per >= 10 ? 'box' : per >= 2 ? 'star' : 'heart'; return kind + ':' + Math.floor(Math.random() * OWN[kind].length); }
