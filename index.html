@@ -95,7 +95,10 @@ const DEMO = P('demo', '0') === '1';
 const TEST = P('test', '0') === '1';
 const SIZE = numP('size', 0.6, 0.15, 1.5);
 const POS = P('pos', 'bc');
-const FULL = ['reset', 'keep'].includes(P('full', 'overflow')) ? P('full', 'overflow') : 'overflow';
+const FULL_MODES = ['overflow', 'reset', 'keep'];
+let FULL = ['reset', 'keep'].includes(P('full', 'overflow')) ? P('full', 'overflow') : 'overflow';
+const FULL_KEY = 'giftjar:full:' + ((P('user', '') || '').replace(/^@/, '').toLowerCase() || 'local');   // what to do when full, chosen in the dock (reset.html); wins over full= in the URL
+try { const f = localStorage.getItem(FULL_KEY); if (FULL_MODES.includes(f)) FULL = f; } catch {}
 const ICONS = P('icons', 'tiktok') === 'own' ? 'own' : 'tiktok';
 const GLASS = numP('glass', 0.2, 0, 1);
 // pictures are drawn bigger than the circle that bumps into others, so neighbours touch with no gaps (pack=1 tightest, 0 loose)
@@ -103,7 +106,7 @@ const DRAW = 2.12 + 0.45 * numP('pack', 1, 0, 1.5);
 const ISIZE = numP('isize', 0.6, 0.3, 2.5);
 const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
 const MAXB = Math.round(numP('max', 2500, 100, 6000));         // spilled icons on screen at once; the oldest fade out (icons inside the jar are never removed)
-const VERSION = '2026-12-31c';
+const VERSION = '2027-01-01a';
 const MINC = Math.round(numP('min', 1, 1, 100000));
 const LIKES = Math.round(numP('likes', 0, 0, 100000));
 const LABEL = P('label', '1') !== '0';
@@ -519,7 +522,7 @@ function frame(now){
     // backup: the icons in the jar cover nearly all of it (a busy jar never sits still)
     let area = 0; for (const b of bodies) if (!b.fade && !b.out && b.touched) area += Math.PI * b.r * b.r;
     fullT = (top || area > JAR_AREA * 0.8) ? fullT + dt : 0;
-    if (fullT > 0.8 && FULL === 'overflow'){ phase = 'over'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); setTimeout(() => showBanner(false), 2800); jigV += 1.2; popLid(); burst(627, TOP + 500, 60, '#ff80ab'); burst(627, TOP + 500, 40, '#fff59d'); emit('full', {cups, total}); }
+    if (fullT > 0.8 && FULL === 'overflow'){ overflowNow(true); emit('full', {cups, total}); }
     else if (fullT > 0.8){ phase = 'full'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); jigV += 1.2; burst(627, TOP + 700, 60, '#ff80ab'); burst(627, TOP + 700, 40, '#fff59d'); emit('full', {cups, total}); }
   } else if (phase === 'full'){
     phaseT += dt;
@@ -622,6 +625,14 @@ if (TEST || PREVIEW){
   btn('満タンにする', () => { for (let i = 0; i < 8; i++) setTimeout(() => fake([5, 30, 99][i % 3], 15, null, 'まとめて'), i * 500); }, true);
   btn('空にする', () => { doReset(); }, true);
 }
+// the jar spills over now: the lid flies off and the gifts waiting (and every gift after) shoot out over the screen
+function overflowNow(count){ if (phase === 'over') return; if (count){ cups++; updateCount(); } phase = 'over'; phaseT = 0; fullT = 0; showBanner(true); setTimeout(() => showBanner(false), 2800); jigV += 1.2; popLid(); burst(627, TOP + 500, 60, '#ff80ab'); burst(627, TOP + 500, 40, '#fff59d'); save(); report(); }
+function setFull(f){
+  if (!FULL_MODES.includes(f)) return; FULL = f; try { localStorage.setItem(FULL_KEY, f); } catch {}
+  if (phase === 'full' && f === 'overflow') overflowNow(false);   // already full: spill over now
+  else if (phase === 'full' && f === 'reset'){ phase = 'pour'; phaseT = 0; showBanner(false); wakeAll(); }
+  report();
+}
 function wakeAll(){ for (const b of bodies) wake(b); }
 function popLid(){ wakeAll(); const dir = Math.random() < .5 ? -1 : 1; lidOff = {x: 0, y: 0, vx: dir * (500 + Math.random() * 400), vy: -2400, rot: 0, vr: dir * (3 + Math.random() * 3)}; }
 function clearJar(all){ for (const b of bodies) b.fade = b.fade || 0.001; queue.length = 0; phase = 'fill'; lidOff = null; lidGone = false; lid = 0; lidV = 0; fullT = 0; showBanner(false); if (all){ total = 0; cups = 0; updateCount(); } save(); }
@@ -668,6 +679,8 @@ if (chan) chan.onmessage = ev => {
   if (m.cmd === 'reset') doReset();
   else if (m.cmd === 'undo') doUndo();
   else if (m.cmd === 'ping') report();
+  else if (m.cmd === 'full-mode') setFull(String(m.mode || ''));
+  else if (m.cmd === 'overflow'){ if (FULL !== 'overflow') setFull('overflow'); overflowNow(phase === 'fill'); }
   else if (m.cmd === 'fill'){ for (let i = 0; i < 6; i++) setTimeout(() => gift({nickname: 'ためし', giftName: 'ためし', coins: 99 * 40, count: 40}), i * 400); }
 };
 // in OBS: right-click the source → 対話 (Interact), then Shift+R empties the jar, Shift+Z puts it back

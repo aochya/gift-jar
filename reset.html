@@ -20,6 +20,8 @@
 <button id="undo" hidden>元に戻す</button>
 <div id="state">びんをさがしています…</div>
 <div id="warn" class="ng" hidden></div>
+<label style="font-size:14px;display:flex;align-items:center;gap:6px">満タンになったら<select id="fullMode" style="font:inherit;border-radius:8px;padding:2px 6px"><option value="overflow">ふたが外れて画面にあふれる</option><option value="reset">お祝いして空にする</option><option value="keep">いっぱいのまま</option></select></label>
+<button id="over" style="padding:10px;font-size:15px;background:#ff80ab;color:#fff">いますぐあふれさせる（配信に映ります）</button>
 <button id="fill" style="padding:8px;font-size:13px;background:#4a3d57;color:#fff">ためし：ギフトを240個入れる（配信に映ります）</button>
 <script>
 {
@@ -39,14 +41,17 @@
     if (!chan){ el.className = 'ng'; el.textContent = 'このブラウザでは使えません'; return; }
     if (Date.now() - lastSeen > 5000){ el.className = 'ng'; el.textContent = 'びんが見つかりません。OBS でびんのソースが動いているか、同じ GitHub Pages から開いているか確かめてください'; }
     else { el.className = 'ok'; el.textContent = 'びんとつながっています（中のアイコン ' + Number(info.icons || 0).toLocaleString('ja-JP') + '個・合計 ' + Number(info.total || 0).toLocaleString('ja-JP') + ' コイン）'; }
+    if (info && info.full && document.activeElement !== $('fullMode')) $('fullMode').value = info.full;
     $('undo').hidden = !(info && info.canUndo && Date.now() < undoUntil);
     const w = $('warn'), alive = Date.now() - lastSeen <= 5000;
     if (alive && !info.version){ w.hidden = false; w.textContent = 'びんのファイルが古いままです。index.html を GitHub に上げ直して、OBS でキャッシュを更新してください'; }
-    else if (alive && info.full && info.full !== 'overflow'){ w.hidden = false; w.textContent = 'OBS の URL に full=' + String(info.full).slice(0, 10) + ' が入っているので、あふれません。URL から full=… を消してください'; }
+    else if (alive && info.full && info.full !== 'overflow'){ w.hidden = false; w.textContent = 'いまは満タンになってもあふれない設定です。上の「満タンになったら」で「あふれる」を選ぶと、あふれます'; }
     else w.hidden = true;
   }
   $('reset').onclick = () => { send('reset'); undoUntil = Date.now() + 60000; $('reset').textContent = 'リセットしました'; setTimeout(() => $('reset').textContent = 'びんをリセット', 1500); };
   $('fill').onclick = () => send('fill');
+  $('fullMode').onchange = () => { try { chan && chan.postMessage({type: 'cmd', cmd: 'full-mode', mode: $('fullMode').value, user: user || undefined}); } catch {} };
+  $('over').onclick = () => { send('overflow'); $('over').textContent = 'あふれさせました'; setTimeout(() => $('over').textContent = 'いますぐあふれさせる（配信に映ります）', 1500); };
   $('undo').onclick = () => { send('undo'); undoUntil = 0; show(); };
   setInterval(() => { send('ping'); show(); }, 2000);
   send('ping'); show();
