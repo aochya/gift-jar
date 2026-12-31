@@ -15,6 +15,14 @@
       avatar: firstHttps(d.profilePictureUrl, u.profilePictureUrl, u.profilePicture && (u.profilePicture.url || u.profilePicture.urls || u.profilePicture.urlList), u.avatarThumb && (u.avatarThumb.urlList || u.avatarThumb.url), u.avatarMedium && u.avatarMedium.urlList)
     };
   }
+  // of several picture URLs, take the biggest: the original (tplv-obj) first, then the largest size written in the URL
+  const bestImage = (...c) => {
+    const all = c.flat(3).filter(x => typeof x === 'string' && /^https:\/\/[^\s"'<>()]+$/.test(x) && x.length < 800);
+    const size = u => /~tplv-obj\./i.test(u) ? 1e6 : Math.max(0, ...[...u.matchAll(/(\d{2,4})[x:](\d{2,4})/g)].map(m => +m[1] * +m[2]));
+    let best, bs = -1; for (const u of all){ const v = size(u); if (v > bs){ best = u; bs = v; } }
+    return best;
+  };
+  const streaks = new Map();   // running streaks: userId|group|gift → {n, t}
   const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
   // one event from either source, already reduced to a kind and its data
   function normalize(kind, d){
@@ -24,12 +32,23 @@
     if (kind === 'gift'){
       const g = d.giftDetails || d.gift || {};
       const giftType = d.giftType ?? g.giftType ?? g.type;
-      if (giftType === 1 && !d.repeatEnd) return null;   // a streak counts once, on its last event
       const per = num(d.diamondCount ?? g.diamondCount ?? g.diamond_count ?? (d.extendedGiftInfo && d.extendedGiftInfo.diamond_count));
-      const coins = Math.floor(per * Math.max(1, num(d.repeatCount ?? d.comboCount ?? 1)));
-      const count = Math.max(1, Math.floor(num(d.repeatCount ?? d.comboCount ?? 1)));
+      const rep = Math.max(1, Math.floor(num(d.repeatCount ?? d.comboCount ?? 1)));
+      let count = rep;
+      if (giftType === 1 || giftType === '1'){
+        // a streak (まとめ投げ) sends its running total again and again: take only what is new,
+        // so every gift is counted once, even when the last event never comes
+        const key = w.userId + '|' + String(d.groupId ?? d.group_id ?? '') + '|' + String(d.giftId ?? g.id ?? d.giftName ?? g.name ?? '');
+        const now = Date.now(), seen = streaks.get(key);
+        const before = seen && now - seen.t < 30000 ? seen.n : 0;
+        count = rep > before ? rep - before : (rep < before ? rep : 0);
+        if (d.repeatEnd) streaks.delete(key); else streaks.set(key, {n: Math.max(rep, before), t: now});
+        if (streaks.size > 500) streaks.delete(streaks.keys().next().value);
+        if (count <= 0) return null;
+      }
+      const coins = Math.floor(per * count);
       const img = g.image || g.icon || d.image || {};
-      const giftImage = firstHttps(d.giftPictureUrl, g.giftPictureUrl, img.url_list, img.urlList, img.url, g.icon_url, d.giftImage);
+      const giftImage = bestImage(d.giftPictureUrl, g.giftPictureUrl, img.url_list, img.urlList, img.url, g.icon_url, d.giftImage);
       return coins > 0 ? {type: 'gift', ...w, coins, count, giftImage, giftId: String(d.giftId ?? g.id ?? '').slice(0, 20), giftName: String(d.giftName || g.giftName || g.name || '').slice(0, 30)} : null;
     }
     if (kind === 'chat') { const text = String(d.comment ?? d.content ?? '').slice(0, 100); return text ? {type: 'comment', ...w, text} : null; }

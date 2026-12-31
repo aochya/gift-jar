@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ギフトびん</title>
-<meta name="claude:search" content="TikTok LIVE 用のオーバーレイ。ギフトが届くと、ピンクのガラスのキノコのびんのふたが開き、ギフトのアイコンが落ちてたまっていく。満タンになるとお祝いの文字が出る。ためしのボタンで動きを見られる。">
+<meta name="claude:search" content="TikTok LIVE 用のオーバーレイ。ギフトが届くと、ピンクのガラスのキノコのびんのふたが開き、ギフトのアイコンが落ちてたまっていく。満タンになるとふたが飛んで、ギフトが画面いっぱいにあふれる。ためしのボタンで動きを見られる。">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, sans-serif; }
   body.green { background: #00ff00; }
@@ -69,7 +69,7 @@
     <div><label>置く場所</label><select id="fPos"><option value="bc">下のまん中</option><option value="bl">左下</option><option value="br">右下</option><option value="c">まん中</option></select></div>
   </div>
   <div class="row">
-    <div><label>満タンになったら</label><select id="fFull"><option value="reset">お祝いして空にする</option><option value="keep">満タンのまま</option></select></div>
+    <div><label>満タンになったら</label><select id="fFull"><option value="overflow">ふたが外れて画面にあふれる</option><option value="reset">お祝いして空にする</option><option value="keep">満タンのまま</option></select></div>
     <div><label>アイコン</label><select id="fIcons"><option value="tiktok">届いたギフトの画像（ないときはオリジナル）</option><option value="own">いつもオリジナル</option></select></div>
   </div>
   <label class="chk"><input id="fTest" type="checkbox"> 左上にためしのボタンを出す</label>
@@ -95,11 +95,15 @@ const DEMO = P('demo', '0') === '1';
 const TEST = P('test', '0') === '1';
 const SIZE = numP('size', 0.6, 0.15, 1.5);
 const POS = P('pos', 'bc');
-const FULL = P('full', 'reset') === 'keep' ? 'keep' : 'reset';
+const FULL = ['reset', 'keep'].includes(P('full', 'overflow')) ? P('full', 'overflow') : 'overflow';
 const ICONS = P('icons', 'tiktok') === 'own' ? 'own' : 'tiktok';
-const GLASS = numP('glass', 0.3, 0, 1);
-const ISIZE = numP('isize', 1, 0.4, 2.5);
-const MAXPER = Math.round(numP('maxper', 15, 1, 60));
+const GLASS = numP('glass', 0.2, 0, 1);
+// pictures are drawn bigger than the circle that bumps into others, so neighbours touch with no gaps (pack=1 tightest, 0 loose)
+const DRAW = 2.12 + 0.45 * numP('pack', 1, 0, 1.5);
+const ISIZE = numP('isize', 0.6, 0.3, 2.5);
+const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
+const MAXB = Math.round(numP('max', 2500, 100, 6000));         // spilled icons on screen at once; the oldest fade out (icons inside the jar are never removed)
+const VERSION = '2026-12-31c';
 const MINC = Math.round(numP('min', 1, 1, 100000));
 const LIKES = Math.round(numP('likes', 0, 0, 100000));
 const LABEL = P('label', '1') !== '0';
@@ -124,7 +128,7 @@ if (!SRC && !DEMO && !PREVIEW && !TEST){
     if ($('fSrc').value === 'euler') u.set('key', $('fKey').value.trim());
     if ($('fSize').value !== '0.6') u.set('size', $('fSize').value);
     if ($('fPos').value !== 'bc') u.set('pos', $('fPos').value);
-    if ($('fFull').value !== 'reset') u.set('full', $('fFull').value);
+    if ($('fFull').value !== 'overflow') u.set('full', $('fFull').value);
     if ($('fIcons').value !== 'tiktok') u.set('icons', $('fIcons').value);
     if ($('fTest').checked) u.set('test', '1');
     if ($('fGreen').checked) u.set('bg', 'green');
@@ -151,26 +155,33 @@ function edgeAt(y){
   }
   const z = EDGE[EDGE.length-1]; return [z[1] + WALL, z[2] - WALL];
 }
+function edgeOutAt(y){ const e = edgeAt(y); return [e[0] - WALL, e[1] + WALL]; }
 const floorAt = x => { const t = (x - 627) / 430; return 1182 - 22 * t * t; };
 const OPEN_L = 283, OPEN_R = 966;                   // inside of the neck
+let JAR_AREA = 0; for (let y = NECK; y < 1180; y += 4){ const e = edgeAt(y); JAR_AREA += Math.max(0, e[1] - e[0]) * 4; }
 
 // ---------- canvas / layout ----------
-const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-let S = 1, OX = 0, OY = 0, DPR = 1;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), cvctx = ctx;
+// resting spilled icons are drawn once into this layer, not every frame
+const layer = document.createElement('canvas'), lctx = layer.getContext('2d');
+let layerNow = true, layerSoft = false, layerT = 0;
+let S = 1, OX = 0, OY = 0, DPR = 1, SL = 0, SR = 1254, SB = 1584;
 function layout(){
   DPR = Math.min(2, window.devicePixelRatio || 1);
   const vw = innerWidth, vh = innerHeight;
   cv.width = Math.round(vw * DPR); cv.height = Math.round(vh * DPR);
+  layer.width = cv.width; layer.height = cv.height; layerNow = true;
   S = Math.min((vh * SIZE) / WH, (vw * 0.98) / WW);
   const w = WW * S, h = WH * S, m = Math.min(vw, vh) * 0.02;
   OX = POS === 'bl' ? m : POS === 'br' ? vw - w - m : (vw - w) / 2;
   OY = POS === 'c' ? (vh - h) / 2 : vh - h - m;
+  SL = -OX / S; SR = (vw - OX) / S; SB = (vh - OY) / S;
   const fs = Math.max(11, 40 * S);
   const tb = document.getElementById('toasts'); tb.style.left = (OX + w/2) + 'px'; tb.style.top = (OY + 60 * S) + 'px'; tb.style.fontSize = fs + 'px';
   const cn = document.getElementById('count'); cn.style.left = (OX + w/2) + 'px'; cn.style.top = (OY + (TOP + 1215) * S) + 'px'; cn.style.fontSize = fs + 'px'; cn.style.display = LABEL ? '' : 'none';
   const bn = document.getElementById('banner'); bn.style.left = (OX + w/2) + 'px'; bn.style.top = (OY + (TOP + 820) * S) + 'px'; bn.style.fontSize = (fs * 2.6) + 'px';
 }
-addEventListener('resize', layout);
+addEventListener('resize', () => { layout(); if (typeof wakeAll === 'function') wakeAll(); });
 
 // ---------- pictures ----------
 const jarImg = new Image(); let jarReady = false;
@@ -178,7 +189,8 @@ jarImg.onload = () => { jarReady = true; };
 jarImg.src = 'jar.webp';
 
 // original icons, drawn here (no outside artwork)
-function mk(draw){ const c = document.createElement('canvas'); c.width = c.height = 160; const g = c.getContext('2d'); g.translate(80, 80); draw(g); return c; }
+// drawn at 320px so even the biggest icons stay sharp
+function mk(draw){ const c = document.createElement('canvas'); c.width = c.height = 320; const g = c.getContext('2d'); g.translate(160, 160); g.scale(2, 2); draw(g); return c; }
 function shine(g, r){ const s = g.createRadialGradient(-r*.35, -r*.4, 0, -r*.35, -r*.4, r*.7); s.addColorStop(0, 'rgba(255,255,255,.85)'); s.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = s; g.beginPath(); g.arc(-r*.3, -r*.35, r*.55, 0, 7); g.fill(); }
 function heartPath(g, r){ g.beginPath(); g.moveTo(0, r*.85); g.bezierCurveTo(-r*1.25, -r*.05, -r*.75, -r*1.05, 0, -r*.45); g.bezierCurveTo(r*.75, -r*1.05, r*1.25, -r*.05, 0, r*.85); g.closePath(); }
 function starPath(g, r){ g.beginPath(); for (let i = 0; i < 10; i++){ const a = -Math.PI/2 + i * Math.PI/5, rr = i % 2 ? r*.45 : r; g.lineTo(Math.cos(a)*rr, Math.sin(a)*rr); } g.closePath(); }
@@ -220,17 +232,34 @@ function ownIcon(per){
 }
 // pictures TikTok sends with the gift (https only)
 const remote = new Map();
+// TikTok's picture URLs often name a smaller copy (~tplv-…resize…); ask for the original first,
+// and go back to the URL as sent if that doesn't load
+function fullSize(url){ const u = url.replace(/~tplv-[^/?#]*?(\.(png|webp|jpe?g|image))/i, '~tplv-obj$1'); return u !== url ? u : null; }
 function remoteIcon(url){
   if (!url || !/^https:\/\/[^\s"'<>()]+$/.test(url)) return null;
   let r = remote.get(url);
   if (!r){
     if (remote.size > 80) remote.delete(remote.keys().next().value);
-    const im = new Image(); r = {im, ok: false, bad: false};
-    im.referrerPolicy = 'no-referrer';
-    im.onload = () => { r.ok = im.naturalWidth > 0; }; im.onerror = () => { r.bad = true; };
-    im.src = url; remote.set(url, r);
+    r = {im: null, ok: false, bad: false};
+    const tries = [fullSize(url), url].filter(Boolean);
+    const next = () => {
+      const src = tries.shift(); if (!src){ r.bad = true; return; }
+      const im = new Image(); im.referrerPolicy = 'no-referrer';
+      im.onload = () => { if (im.naturalWidth > 0){ r.im = shrink(im); r.ok = true; layerNow = true; } else next(); };
+      im.onerror = next; im.src = src;
+    };
+    next(); remote.set(url, r);
   }
   return r.bad ? null : r;
+}
+// keep one clean 320px square copy (shrunk in halves), so the picture doesn't blur or shimmer when drawn small
+function shrink(im){
+  let w = im.naturalWidth, h = im.naturalHeight, src = im;
+  while (Math.max(w, h) > 640){ const c = document.createElement('canvas'); c.width = Math.ceil(w / 2); c.height = Math.ceil(h / 2); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, c.width, c.height); src = c; w = c.width; h = c.height; }
+  const out = document.createElement('canvas'); out.width = out.height = 320; const g = out.getContext('2d'); g.imageSmoothingQuality = 'high';
+  const k = Math.min(320 / w, 320 / h, Math.max(1, 320 / Math.max(w, h)));
+  const dw = w * k, dh = h * k; g.drawImage(src, (320 - dw) / 2, (320 - dh) / 2, dw, dh);
+  return out;
 }
 
 // ---------- state ----------
@@ -240,17 +269,21 @@ const queue = [];       // icons waiting to drop
 let total = 0, cups = 0, likeBank = 0;
 let lid = 0, lidV = 0, lidWant = 0, lidHold = 0;
 let jig = 0, jigV = 0;
-let phase = 'fill', phaseT = 0, fullT = 0;
+let phase = 'fill', phaseT = 0, fullT = 0, lidOff = null, lidGone = false;
 const listeners = {};
 const emit = (n, d) => (listeners[n] || []).forEach(f => { try { f(d); } catch (e) { console.warn(e); } });
 
-const radiusFor = per => Math.min(90, Math.max(20, 26 * (1 + 0.6 * Math.log10(Math.max(1, per))))) * ISIZE;
+// size follows the gift's coins: 1 → small, 10 → about 2.6x, 100 → 4.2x, 1000 → 5.8x, 30000 → 8x
+const radiusFor = per => Math.min(170, 20 * (1 + 1.6 * Math.log10(Math.max(1, per)))) * ISIZE;
 
 function addBody(o, x, y, settle){
   const r = o.r;
-  const b = {x, y, px: x - (settle ? 0 : (Math.random() - .5) * 4), py: y - (settle ? 0 : 2), r, rot: Math.random() * 6.28, spin: (Math.random() - .5) * .15, pic: o.pic || null, url: o.url || null, own: o.own || null, coins: o.coins || 1, born: performance.now(), fade: 0, touched: !!settle};
+  const b = {x, y, px: x - (settle ? 0 : (Math.random() - .5) * 4), py: y - (settle ? 0 : 2), r, rot: Math.random() * 6.28, spin: (Math.random() - .5) * .15, pic: o.pic || null, url: o.url || null, own: o.own || null, coins: o.coins || 1, born: performance.now(), fade: 0, touched: !!settle, sleep: false, still: 0, age: 0};
   bodies.push(b);
-  if (bodies.length > 420){ const old = bodies.find(z => !z.fade); if (old) old.fade = 0.001; }
+  // only icons that spilled out are counted and recycled, so the jar itself always fills up
+  let alive = 0; for (const z of bodies) if (!z.fade && z.out) alive++;
+  if (alive > MAXB){ let n = Math.min(alive - MAXB + Math.round(MAXB * 0.04), alive); for (const z of bodies){ if (n <= 0) break; if (!z.fade && z.out){ z.fade = 0.001; wakeNear(z); n--; } } }
+  if (bodies.length > MAXB + 1500){ const old = bodies.find(z => !z.fade && !z.out); if (old){ old.fade = 0.001; wakeNear(old); } }
   return b;
 }
 
@@ -259,7 +292,7 @@ function gift(e){
   const coins = Math.max(0, Math.floor(e.coins || 0)); if (coins < MINC) return;
   const count = Math.max(1, Math.floor(e.count || 1));
   total += coins;
-  const n = Math.min(MAXPER, count);
+  const n = MAXPER > 0 ? Math.min(MAXPER, count) : count;
   const per = coins / count;
   const r = radiusFor(per);
   const url = ICONS === 'tiktok' ? e.giftImage : null;
@@ -291,29 +324,33 @@ function updateCount(){
   if (cups > 0){ const s = document.createElement('small'); s.textContent = '満タン ' + cups + '回'; countEl.appendChild(s); }
 }
 const banner = document.getElementById('banner');
-function showBanner(on){ if (on){ banner.textContent = ''; banner.appendChild(document.createTextNode('満タン！')); const s = document.createElement('small'); s.textContent = 'ギフトありがとう！'; banner.appendChild(s); } banner.classList.toggle('on', on); }
+function showBanner(on){ if (on){ banner.textContent = ''; banner.appendChild(document.createTextNode('満タン！')); const s = document.createElement('small'); s.textContent = FULL === 'overflow' ? 'あふれちゃう！ギフトありがとう！' : 'ギフトありがとう！'; banner.appendChild(s); } banner.classList.toggle('on', on); }
 const statusEl = document.getElementById('status');
 function setStatus(t){ statusEl.textContent = STATUS ? t : ''; }
 
 // ---------- saving ----------
 let saveT = 0;
+function snapshot(){
+    const list = bodies.filter(b => !b.fade).slice(-MAXB).map(b => ({r: Math.round(b.r * 10) / 10, c: Math.round(b.coins * 100) / 100, u: b.url || undefined, k: b.own ? b.own : undefined, x: Math.round(b.x), y: Math.round(b.y), o: Math.round(b.rot * 100) / 100, m: b.out ? 1 : undefined}));
+    return {v: 1, total, cups, list, over: phase === 'over' ? 1 : undefined};
+}
 function save(){ if (!KEEP) return; clearTimeout(saveT); saveT = setTimeout(() => {
-  try {
-    const list = bodies.filter(b => !b.fade).slice(-420).map(b => ({r: Math.round(b.r * 10) / 10, c: Math.round(b.coins * 100) / 100, u: b.url || undefined, k: b.own ? b.own : undefined, x: Math.round(b.x), y: Math.round(b.y), o: Math.round(b.rot * 100) / 100}));
-    localStorage.setItem(STORE, JSON.stringify({v: 1, total, cups, list}));
-  } catch {}
+  try { localStorage.setItem(STORE, JSON.stringify(snapshot())); } catch {}
 }, 800); }
-function load(){
-  if (!KEEP) return;
-  let d; try { d = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { d = null; }
+function load(given){
+  let d = given;
+  if (!d){ if (!KEEP) return; try { d = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { d = null; } }
   if (!d || d.v !== 1) return;
   total = Math.max(0, +d.total || 0); cups = Math.max(0, +d.cups || 0);
   for (const s of (Array.isArray(d.list) ? d.list : [])){
-    const r = Math.min(90, Math.max(10, +s.r || 26));
-    const x = +s.x || 627, y = Math.min(TOP + 1170, Math.max(TOP + NECK + r, +s.y || TOP + 1100));
+    const r = Math.min(170, Math.max(8, +s.r || 26));
+    const out = s.m === 1 && FULL === 'overflow';
+    const x = +s.x || 627, y = out ? (+s.y || TOP + 1100) : Math.min(TOP + 1170, Math.max(TOP + NECK + r, +s.y || TOP + 1100));
     const b = addBody({r, coins: +s.c || 1, url: typeof s.u === 'string' ? s.u : null}, x, y, true);
+    b.out = out;
     b.rot = +s.o || 0; b.own = pickOwnKey(s.k, b.coins);
   }
+  if (d.over === 1 && FULL === 'overflow'){ phase = 'over'; lidGone = true; }
   for (let i = 0; i < 240; i++) step(1/60, true);
 }
 // icons are kept by a short key so they look the same after a reload
@@ -323,44 +360,68 @@ const ownPic = k => { const [a, i] = k.split(':'); return OWN[a][+i]; };
 
 // ---------- physics ----------
 const G = 2900, SUB = 4;
+// Icons that have settled "sleep": they stop moving and only hold up the others. This keeps thousands of icons cheap.
+function wake(b){ if (b.inLayer) layerNow = true; b.sleep = false; b.still = 0; b.age = 0; }
+function wakeNear(z){ for (const b of bodies){ if (!b.sleep) continue; const dx = b.x - z.x, dy = b.y - z.y, rr = (b.r + z.r) * 1.6; if (dx*dx + dy*dy < rr*rr) wake(b); } }
 function step(dt, quick){
   const h = dt / SUB;
   for (let s = 0; s < SUB; s++){
     for (const b of bodies){
+      if (b.sleep) continue;
       const vx = (b.x - b.px) * 0.996, vy = (b.y - b.py) * 0.996;
       b.px = b.x; b.py = b.y;
-      b.x += vx; b.y += vy + G * h * h;
+      b.x += vx; b.y += vy + G * h * h; b.spd = Math.abs(vx) + Math.abs(vy);
     }
     // circles against circles (grid)
-    const cell = 180, grid = new Map();
-    for (let i = 0; i < bodies.length; i++){ const b = bodies[i]; if (b.fade) continue; const k = ((b.x / cell) | 0) + ',' + ((b.y / cell) | 0); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
+    const cell = 240, grid = new Map();
+    for (let i = 0; i < bodies.length; i++){ const b = bodies[i]; if (b.fade) continue; const k = (Math.floor(b.x / cell) + 500) * 2048 + Math.floor(b.y / cell) + 500; let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
     for (let it = 0; it < 2; it++){
       for (let i = 0; i < bodies.length; i++){
-        const a = bodies[i]; if (a.fade) continue;
-        const cx = (a.x / cell) | 0, cy = (a.y / cell) | 0;
+        const a = bodies[i]; if (a.fade || a.sleep) continue;
+        const cx = Math.floor(a.x / cell), cy = Math.floor(a.y / cell);
         for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++){
-          const list = grid.get(gx + ',' + gy); if (!list) continue;
-          for (const j of list){ if (j <= i) continue; const b = bodies[j]; if (b.fade) continue;
+          const list = grid.get((gx + 500) * 2048 + gy + 500); if (!list) continue;
+          for (const j of list){ if (j === i) continue; const b = bodies[j]; if (b.fade) continue;
+            if (!b.sleep && j < i) continue;      // awake pairs are handled once
             const dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r, d2 = dx*dx + dy*dy;
             if (d2 >= rr*rr || d2 < 1e-6) continue;
-            const d = Math.sqrt(d2), o = (rr - d) / d, ma = a.r * a.r, mb = b.r * b.r, ta = mb / (ma + mb), tb = ma / (ma + mb);
+            const d = Math.sqrt(d2), o = (rr - d) / d, nx = dx / d, ny = dy / d;
+            if (b.sleep){
+              // a sleeping icon is solid ground
+              a.x -= dx * o * .9; a.y -= dy * o * .9;
+              const tv = -((a.x - a.px) * -ny + (a.y - a.py) * nx);
+              a.px -= -ny * tv * .04; a.py -= nx * tv * .04;
+              if (!a.touched) landed(a);
+              continue;
+            }
+            const ma = a.r * a.r, mb = b.r * b.r, ta = mb / (ma + mb), tb = ma / (ma + mb);
             a.x -= dx * o * ta * .9; a.y -= dy * o * ta * .9; b.x += dx * o * tb * .9; b.y += dy * o * tb * .9;
             // a little friction between touching icons
-            const rvx = (b.x - b.px) - (a.x - a.px), rvy = (b.y - b.py) - (a.y - a.py), nx = dx / d, ny = dy / d, tv = rvx * -ny + rvy * nx;
+            const rvx = (b.x - b.px) - (a.x - a.px), rvy = (b.y - b.py) - (a.y - a.py), tv = rvx * -ny + rvy * nx;
             a.px -= -ny * tv * .04 * ta; a.py -= nx * tv * .04 * ta; b.px += -ny * tv * .04 * tb; b.py += nx * tv * .04 * tb;
             if (!a.touched || !b.touched){ landed(a); landed(b); }
           }
         }
       }
-      for (const b of bodies) if (!b.fade) walls(b);
+      for (const b of bodies) if (!b.fade && !b.sleep) walls(b);
     }
-    for (const b of bodies){ b.rot += ((b.x - b.px) / b.r) * .9 + b.spin * (b.touched ? 0 : 1) * .25; }
+    for (const b of bodies){
+      if (b.sleep) continue;
+      b.rot += ((b.x - b.px) / b.r) * .9 + b.spin * (b.touched ? 0 : 1) * .25;
+      // fall asleep after resting for about half a second
+      const sp = Math.abs(b.x - b.px) + Math.abs(b.y - b.py);
+      if (b.touched && !b.fade && sp < 0.4 && phase !== 'pour'){ if (++b.still > 90){ b.sleep = true; b.px = b.x; b.py = b.y; } } else b.still = Math.max(0, b.still - 3);
+      // icons that only creep slowly after a few seconds settle too
+      if (b.touched && !b.sleep && phase !== 'pour' && ++b.age > 1200 && sp < 1.2){ b.sleep = true; b.px = b.x; b.py = b.y; }
+    }
   }
 }
 function walls(b){
   const r = b.r, wy = b.y - TOP;           // jar picture coordinates
+  if (b.out) return outWalls(b);
+  if (phase === 'over' && wy < NECK - r){ b.out = true; return outWalls(b); }
   const open = lid > 0.25 || phase === 'pour';
-  if (wy < NECK + r * 0.6){
+  if (wy < NECK + r * 0.6 && phase !== 'over'){
     // funnel above the neck: keep icons over the opening
     if (b.x < OPEN_L + r){ const vx = b.x - b.px; b.x = OPEN_L + r; if (vx < 0) b.px = b.x + vx * .3; }
     if (b.x > OPEN_R - r){ const vx = b.x - b.px; b.x = OPEN_R - r; if (vx > 0) b.px = b.x + vx * .3; }
@@ -374,6 +435,24 @@ function walls(b){
   if (b.x > R - r){ const vx = b.x - b.px; b.x = R - r; if (vx > 0) b.px = b.x + vx * .25; b.py += (b.y - b.py) * .02; landed(b); }
   const fy = floorAt(b.x) + TOP;
   if (b.y > fy - r){ const vy = b.y - b.py; b.y = fy - r; if (vy > 0) b.py = b.y + vy * .22; b.px += (b.x - b.px) * .08; landed(b); }
+}
+// icons that spilled out: the screen's sides and bottom, and the outside of the jar
+function outWalls(b){
+  const r = b.r;
+  if (b.x < SL + r){ const vx = b.x - b.px; b.x = SL + r; if (vx < 0) b.px = b.x + vx * .3; }
+  if (b.x > SR - r){ const vx = b.x - b.px; b.x = SR - r; if (vx > 0) b.px = b.x + vx * .3; }
+  if (b.y > SB - r){ const vy = b.y - b.py; b.y = SB - r; if (vy > 0) b.py = b.y + vy * .2; b.px += (b.x - b.px) * .1; landed(b); }
+  const wy = b.y - TOP, top = NECK - 8;
+  if (wy + r > top && wy - r < 1250){
+    const e = edgeOutAt(Math.min(1240, Math.max(580, wy)));
+    if (b.x > e[0] - r && b.x < e[1] + r){
+      const dl = b.x - (e[0] - r), dr = (e[1] + r) - b.x, du = wy < 700 ? (wy + r) - top : 1e9;
+      if (du <= dl && du <= dr){ const vy = b.y - b.py; b.y = TOP + top - r; if (vy > 0) b.py = b.y + vy * .2; b.px += (b.x - b.px) * .06; }
+      else if (dl < dr){ const vx = b.x - b.px; b.x = e[0] - r; if (vx > 0) b.px = b.x + vx * .3; }
+      else { const vx = b.x - b.px; b.x = e[1] + r; if (vx < 0) b.px = b.x + vx * .3; }
+      landed(b);
+    }
+  }
 }
 function landed(b){
   if (b.touched) return; b.touched = true;
@@ -391,20 +470,41 @@ function frame(now){
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   // lid: opens while icons are waiting or falling
   const falling = bodies.some(b => !b.fade && (!b.touched || b.y - TOP < NECK - b.r * 0.4));
-  if (queue.length || falling || phase === 'pour') { lidWant = 1; lidHold = 0.6; }
+  if (phase === 'over') { lidWant = 0; }
+  else if (queue.length || falling || phase === 'pour') { lidWant = 1; lidHold = 0.6; }
   else if ((lidHold -= dt) <= 0) lidWant = 0;
   lidV += ((lidWant - lid) * 70 - lidV * 11) * dt; lid += lidV * dt; lid = Math.max(-0.05, Math.min(1.15, lid));
   jigV += (-jig * 160 - jigV * 7) * dt; jig += jigV * dt;
+  if (lidOff){ lidOff.vy += 2900 * dt; lidOff.x += lidOff.vx * dt; lidOff.y += lidOff.vy * dt; lidOff.rot += lidOff.vr * dt; if (TOP + 300 + lidOff.y > SB + 900){ lidOff = null; lidGone = true; } }
 
   // drop the next icon once the lid is up
   spawnT -= dt;
   if (queue.length && lid > 0.7 && spawnT <= 0 && phase === 'fill'){
-    const q = queue.shift();
-    const x = 627 + (Math.random() - .5) * (OPEN_R - OPEN_L - q.r * 2 - 40);
-    const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, TOP + 300 - q.r, false);
-    b.own = ownKeyFor(q.per); b.py -= 3;
-    spawnT = queue.length > 30 ? 0.05 : 0.11;
-    burst(x, TOP + 300, 4, '#fff');
+    // a big combo comes in faster, so every icon gets in
+    const k = queue.length > 200 ? 4 : queue.length > 60 ? 2 : 1;
+    for (let i = 0; i < k && queue.length; i++){
+      const q = queue.shift();
+      const x = 627 + (Math.random() - .5) * (OPEN_R - OPEN_L - q.r * 2 - 40);
+      const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, TOP + 300 - q.r - i * 30, false);
+      b.own = ownKeyFor(q.per); b.py -= 3;
+      burst(x, TOP + 300, 3, '#fff');
+    }
+    spawnT = queue.length > 30 ? 0.04 : 0.1;
+    save();
+  }
+  if (queue.length && spawnT <= 0 && phase === 'over'){
+    // the lid is off: icons shoot out of the jar and spill over the screen
+    const k = queue.length > 200 ? 5 : queue.length > 60 ? 3 : 1;
+    for (let i = 0; i < k && queue.length; i++){
+      const q = queue.shift(), hh = 1 / 60 / SUB;
+      const x = 627 + (Math.random() - .5) * 360, y = TOP + NECK - 60 - q.r;
+      const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, y, false);
+      b.own = ownKeyFor(q.per); b.out = true;
+      const vx = (Math.random() - .5) * 2400, vy = -(1500 + Math.random() * 1500);
+      b.px = x - vx * hh; b.py = y - vy * hh;
+      if (Math.random() < .5) burst(x, y, 2, '#fff');
+    }
+    spawnT = queue.length > 30 ? 0.03 : 0.07;
     save();
   }
   if (phase === 'full' && FULL === 'keep') queue.length = 0;
@@ -416,12 +516,15 @@ function frame(now){
   // full?
   if (phase === 'fill'){
     const top = bodies.some(b => !b.fade && b.touched && (b.y - TOP) - b.r < NECK + 40 && Math.abs(b.y - b.py) + Math.abs(b.x - b.px) < 1.2);
-    fullT = top ? fullT + dt : 0;
-    if (fullT > 0.8){ phase = 'full'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); jigV += 1.2; burst(627, TOP + 700, 60, '#ff80ab'); burst(627, TOP + 700, 40, '#fff59d'); emit('full', {cups, total}); }
+    // backup: the icons in the jar cover nearly all of it (a busy jar never sits still)
+    let area = 0; for (const b of bodies) if (!b.fade && !b.out && b.touched) area += Math.PI * b.r * b.r;
+    fullT = (top || area > JAR_AREA * 0.8) ? fullT + dt : 0;
+    if (fullT > 0.8 && FULL === 'overflow'){ phase = 'over'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); setTimeout(() => showBanner(false), 2800); jigV += 1.2; popLid(); burst(627, TOP + 500, 60, '#ff80ab'); burst(627, TOP + 500, 40, '#fff59d'); emit('full', {cups, total}); }
+    else if (fullT > 0.8){ phase = 'full'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); jigV += 1.2; burst(627, TOP + 700, 60, '#ff80ab'); burst(627, TOP + 700, 40, '#fff59d'); emit('full', {cups, total}); }
   } else if (phase === 'full'){
     phaseT += dt;
     if (phaseT < 3.5 && Math.random() < dt * 8) burst(200 + Math.random() * 850, TOP + 650 + Math.random() * 500, 3, Math.random() < .5 ? '#fff' : '#ffd54f');
-    if (phaseT > 4 && FULL === 'reset'){ phase = 'pour'; phaseT = 0; showBanner(false); }
+    if (phaseT > 4 && FULL === 'reset'){ phase = 'pour'; phaseT = 0; showBanner(false); wakeAll(); }
     if (phaseT > 4 && FULL === 'keep') showBanner(false);
   } else if (phase === 'pour'){
     phaseT += dt;
@@ -439,14 +542,16 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 
-function drawIcon(b){
+function drawIcon(b, c){
+  const ctx = c || cvctx;
   let pic = null;
   if (b.url){ const r = remoteIcon(b.url); if (r && r.ok) pic = r.im; }
   if (!pic) pic = ownPic(b.own || (b.own = ownKeyFor(b.coins)));
   const a = b.fade ? Math.max(0, 1 - b.fade) : 1;
   const sc = b.fade ? 1 + b.fade * .4 : Math.min(1, (performance.now() - b.born) / 160 + .3);
   ctx.save(); ctx.globalAlpha = a; ctx.translate(b.x, b.y); ctx.rotate(b.rot); ctx.scale(sc, sc);
-  const d = b.r * 2.12;
+  const d = b.r * DRAW;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(pic, -d/2, -d/2, d, d);
   ctx.restore();
 }
@@ -462,20 +567,40 @@ function draw(){
   ctx.globalAlpha = 0.92; ctx.drawImage(jarImg, 0, TOP, IW, IH); ctx.restore();
   // icons (inside the glass)
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, IW, TOP + 1235); ctx.clip();
-  for (const b of bodies) drawIcon(b);
+  for (const b of bodies) if (!b.out) drawIcon(b);
   ctx.restore();
   // front glass: tint + shine over the icons
   ctx.save(); ctx.beginPath(); ctx.rect(0, TOP + LID_CUT - 12, IW, IH); ctx.clip();
   ctx.globalAlpha = GLASS; ctx.drawImage(jarImg, 0, TOP, IW, IH);
-  ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = GLASS * 0.25; ctx.drawImage(jarImg, 0, TOP, IW, IH);
+  ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = GLASS * 0.15; ctx.drawImage(jarImg, 0, TOP, IW, IH);
   ctx.restore();
   // lid: lifts and tips while gifts come in
   const lift = lid * 300, tilt = lid * -0.16 + Math.sin(performance.now() / 120) * 0.012 * Math.max(0, lid);
-  ctx.save(); ctx.translate(1150, TOP + LID_CUT - lift); ctx.rotate(tilt); ctx.translate(-1150, -(TOP + LID_CUT));
-  ctx.beginPath(); ctx.rect(0, TOP - 10, IW, LID_CUT + 10); ctx.clip();
-  ctx.drawImage(jarImg, 0, TOP, IW, IH);
+  if (!lidOff && !lidGone){
+    ctx.save(); ctx.translate(1150, TOP + LID_CUT - lift); ctx.rotate(tilt); ctx.translate(-1150, -(TOP + LID_CUT));
+    ctx.beginPath(); ctx.rect(0, TOP - 10, IW, LID_CUT + 10); ctx.clip();
+    ctx.drawImage(jarImg, 0, TOP, IW, IH);
+    ctx.restore();
+  }
   ctx.restore();
-  ctx.restore();
+  // icons that spilled out, in front of the jar
+  const now = performance.now();
+  for (const b of bodies) if (b.out){ if (b.inLayer && (b.fade || !b.sleep)) layerNow = true; else if (!b.inLayer && b.sleep && !b.fade) layerSoft = true; }
+  if (layerNow || (layerSoft && now - layerT > 300)){
+    layerNow = layerSoft = false; layerT = now;
+    lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, layer.width, layer.height);
+    lctx.setTransform(S * DPR, 0, 0, S * DPR, OX * DPR, OY * DPR);
+    for (const b of bodies){ b.inLayer = !!(b.out && b.sleep && !b.fade); if (b.inLayer) drawIcon(b, lctx); }
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(layer, 0, 0); ctx.restore();
+  for (const b of bodies) if (b.out && !b.inLayer) drawIcon(b);
+  // the lid flying off
+  if (lidOff){
+    ctx.save(); ctx.translate(627 + lidOff.x, TOP + 300 + lidOff.y); ctx.rotate(lidOff.rot); ctx.translate(-627, -(TOP + 300));
+    ctx.beginPath(); ctx.rect(0, TOP - 10, IW, LID_CUT + 10); ctx.clip();
+    ctx.drawImage(jarImg, 0, TOP, IW, IH);
+    ctx.restore();
+  }
   // sparkles
   for (const p of sparks){ const a = 1 - p.t / p.life; ctx.globalAlpha = Math.max(0, a); ctx.fillStyle = p.c; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.t * 6); starPath(ctx, p.s * (0.6 + a * .6)); ctx.fill(); ctx.restore(); }
   ctx.globalAlpha = 1;
@@ -495,9 +620,11 @@ if (TEST || PREVIEW){
   btn('500コイン', () => fake(500, 1, null, 'ほうせき'));
   btn('1000コイン', () => fake(1000, 1, null, 'おうかん'));
   btn('満タンにする', () => { for (let i = 0; i < 8; i++) setTimeout(() => fake([5, 30, 99][i % 3], 15, null, 'まとめて'), i * 500); }, true);
-  btn('空にする', () => { clearJar(true); }, true);
+  btn('空にする', () => { doReset(); }, true);
 }
-function clearJar(all){ for (const b of bodies) b.fade = b.fade || 0.001; queue.length = 0; phase = 'fill'; fullT = 0; showBanner(false); if (all){ total = 0; cups = 0; updateCount(); } save(); }
+function wakeAll(){ for (const b of bodies) wake(b); }
+function popLid(){ wakeAll(); const dir = Math.random() < .5 ? -1 : 1; lidOff = {x: 0, y: 0, vx: dir * (500 + Math.random() * 400), vy: -2400, rot: 0, vr: dir * (3 + Math.random() * 3)}; }
+function clearJar(all){ for (const b of bodies) b.fade = b.fade || 0.001; queue.length = 0; phase = 'fill'; lidOff = null; lidGone = false; lid = 0; lidV = 0; fullT = 0; showBanner(false); if (all){ total = 0; cups = 0; updateCount(); } save(); }
 if (DEMO || PREVIEW){
   const loop = () => { const g = GIFTS_DEMO[Math.floor(Math.random() * GIFTS_DEMO.length)]; fake(g[1], g[2], null, g[0]); setTimeout(loop, 1400 + Math.random() * 2600); };
   setTimeout(loop, 800);
@@ -514,12 +641,48 @@ if (SRC && !PREVIEW){
   }
 } else if (DEMO || PREVIEW) setStatus('ためしモード（TikTok にはつないでいません）');
 
+// ---------- reset from the OBS dock (reset.html) or the Interact window ----------
+// The dock page sends commands over BroadcastChannel; it reaches this page when both come from the same place (same GitHub Pages site).
+let undoData = null;
+try { undoData = JSON.parse(localStorage.getItem(STORE + ':undo') || 'null'); } catch {}
+function doReset(){
+  undoData = snapshot();
+  try { if (KEEP) localStorage.setItem(STORE + ':undo', JSON.stringify(undoData)); } catch {}
+  clearJar(true);
+  try { if (KEEP) localStorage.setItem(STORE, JSON.stringify({v: 1, total: 0, cups: 0, list: []})); } catch {}
+  report();
+}
+function doUndo(){
+  if (!undoData) return;
+  bodies.length = 0; queue.length = 0; phase = 'fill'; lidOff = null; lidGone = false; lid = 0; lidV = 0; fullT = 0; showBanner(false);
+  const d = undoData; undoData = null;
+  try { localStorage.removeItem(STORE + ':undo'); } catch {}
+  load(d); updateCount(); save(); report();
+}
+let chan = null;
+try { chan = new BroadcastChannel('giftjar'); } catch {}
+function report(){ try { chan && chan.postMessage({type: 'state', user: USER, total, cups, icons: bodies.filter(b => !b.fade).length, canUndo: !!undoData, version: VERSION, full: FULL, phase}); } catch {} }
+if (chan) chan.onmessage = ev => {
+  const m = ev.data; if (!m || typeof m !== 'object' || m.type !== 'cmd') return;
+  if (m.user && USER && m.user !== USER) return;
+  if (m.cmd === 'reset') doReset();
+  else if (m.cmd === 'undo') doUndo();
+  else if (m.cmd === 'ping') report();
+  else if (m.cmd === 'fill'){ for (let i = 0; i < 6; i++) setTimeout(() => gift({nickname: 'ためし', giftName: 'ためし', coins: 99 * 40, count: 40}), i * 400); }
+};
+// in OBS: right-click the source → 対話 (Interact), then Shift+R empties the jar, Shift+Z puts it back
+addEventListener('keydown', e => {
+  if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'KeyR') doReset(); else if (e.code === 'KeyZ') doUndo();
+});
+
 // for later (games built on top of the jar)
 window.giftJar = {
   add: (coins, count, nickname, giftName, giftImage) => gift({coins, count, nickname, giftName, giftImage}),
-  clear: () => clearJar(true),
+  clear: () => doReset(),
+  undo: () => doUndo(),
   on: (n, f) => { (listeners[n] = listeners[n] || []).push(f); },
-  state: () => ({total, cups, icons: bodies.filter(b => !b.fade).length, waiting: queue.length, phase})
+  state: () => ({total, cups, icons: bodies.filter(b => !b.fade).length, awake: bodies.filter(b => !b.fade && !b.sleep).length, waiting: queue.length, phase})
 };
 
 layout(); load(); updateCount();

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ギフトびん リセット</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: #2b2233; color: #fff; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Meiryo", system-ui, sans-serif; display: flex; flex-direction: column; gap: 10px; padding: 12px; box-sizing: border-box; }
+  button { font: inherit; font-weight: 800; border: 0; border-radius: 12px; cursor: pointer; }
+  #reset { flex: 1; min-height: 64px; font-size: 22px; background: #e91e63; color: #fff; box-shadow: 0 3px 0 #9c1046; }
+  #reset:active { transform: translateY(2px); box-shadow: 0 1px 0 #9c1046; }
+  #undo { padding: 10px; font-size: 15px; background: #fff; color: #ad1457; }
+  #state { font-size: 13px; opacity: .85; line-height: 1.4; }
+  .ok { color: #9ff5b8; } .ng { color: #ffd48a; }
+</style>
+</head>
+<body>
+<button id="reset">びんをリセット</button>
+<button id="undo" hidden>元に戻す</button>
+<div id="state">びんをさがしています…</div>
+<div id="warn" class="ng" hidden></div>
+<button id="fill" style="padding:8px;font-size:13px;background:#4a3d57;color:#fff">ためし：ギフトを240個入れる（配信に映ります）</button>
+<script>
+{
+  // Sends commands to the gift jar page (index.html) open in OBS. Works when this page comes from the same place as the jar.
+  const user = (new URLSearchParams(location.search).get('user') || '').replace(/^@/, '').toLowerCase();
+  const $ = id => document.getElementById(id);
+  let chan = null; try { chan = new BroadcastChannel('giftjar'); } catch {}
+  let lastSeen = 0, undoUntil = 0, info = null;
+  const send = cmd => { try { chan && chan.postMessage({type: 'cmd', cmd, user: user || undefined}); } catch {} };
+  if (chan) chan.onmessage = ev => {
+    const m = ev.data; if (!m || m.type !== 'state') return;
+    if (user && m.user && m.user !== user) return;
+    lastSeen = Date.now(); info = m; show();
+  };
+  function show(){
+    const el = $('state');
+    if (!chan){ el.className = 'ng'; el.textContent = 'このブラウザでは使えません'; return; }
+    if (Date.now() - lastSeen > 5000){ el.className = 'ng'; el.textContent = 'びんが見つかりません。OBS でびんのソースが動いているか、同じ GitHub Pages から開いているか確かめてください'; }
+    else { el.className = 'ok'; el.textContent = 'びんとつながっています（中のアイコン ' + Number(info.icons || 0).toLocaleString('ja-JP') + '個・合計 ' + Number(info.total || 0).toLocaleString('ja-JP') + ' コイン）'; }
+    $('undo').hidden = !(info && info.canUndo && Date.now() < undoUntil);
+    const w = $('warn'), alive = Date.now() - lastSeen <= 5000;
+    if (alive && !info.version){ w.hidden = false; w.textContent = 'びんのファイルが古いままです。index.html を GitHub に上げ直して、OBS でキャッシュを更新してください'; }
+    else if (alive && info.full && info.full !== 'overflow'){ w.hidden = false; w.textContent = 'OBS の URL に full=' + String(info.full).slice(0, 10) + ' が入っているので、あふれません。URL から full=… を消してください'; }
+    else w.hidden = true;
+  }
+  $('reset').onclick = () => { send('reset'); undoUntil = Date.now() + 60000; $('reset').textContent = 'リセットしました'; setTimeout(() => $('reset').textContent = 'びんをリセット', 1500); };
+  $('fill').onclick = () => send('fill');
+  $('undo').onclick = () => { send('undo'); undoUntil = 0; show(); };
+  setInterval(() => { send('ping'); show(); }, 2000);
+  send('ping'); show();
+}
+</script>
+</body>
+</html>
