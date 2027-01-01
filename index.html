@@ -109,10 +109,10 @@ const DRAW = 2.12 + 0.45 * numP('pack', 1, 0, 1.5);
 const ISIZE = numP('isize', 0.6, 0.3, 2.5);
 const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
 const MAXB = Math.round(numP('max', 2500, 100, 6000));         // spilled icons on screen at once; the oldest fade out (icons inside the jar are never removed)
-const VERSION = '2027-01-01d';
+const VERSION = '2027-01-01e';
 // keepall=1: no gift icon is ever taken away. When the spilled icons reach the top of the screen, the whole view pulls back a little
 // (down to zoommin of the first size) so every icon still shows; after that, new icons pile up again on top of the old ones.
-const KEEPALL = P('keepall', P('jar', 'mushroom') === 'cat' ? '1' : '0') === '1';
+const KEEPALL = P('keepall', '1') === '1';   // on for every jar: no gift icon is ever taken away (keepall=0 brings back the old fade-out)
 const ZMIN = numP('zoommin', 0.5, 0.2, 1);
 const MINC = Math.round(numP('min', 1, 1, 100000));
 const LIKES = Math.round(numP('likes', 0, 0, 100000));
@@ -477,6 +477,7 @@ function step(dt, quick){
       // (it has to stay slow for a while, so an icon at the top of its flight never stops in the air)
       b.slow = sp < 1.2 ? (b.slow || 0) + 1 : 0;
       if (b.touched && phase !== 'pour' && ++b.age > 1200 && b.slow > 60) fallAsleep(b);
+      else if (b.touched && phase !== 'pour' && b.age > 2000 && sp < 4) fallAsleep(b);   // pressed between the jar and the pile, it would tremble forever
     }
   }
 }
@@ -501,8 +502,17 @@ function walls(b){
   if (b.y > fy - r){ const vy = b.y - b.py; b.y = fy - r; if (vy > 0) b.py = b.y + vy * .22; b.px += (b.x - b.px) * .08; landed(b); }
 }
 // icons that spilled out: the screen's sides and bottom, and the outside of the jar
+// the highest resting icon of the current layer near x (so new icons start above the pile, not inside it)
+function pileTopAt(x, r){
+  let top = 1e9;
+  for (const [k, list] of sgrid){ const gx = Math.floor(k / 2048) - 500; if (Math.abs((gx + 0.5) * CELL - x) > CELL + r + 180) continue;
+    for (const b of list){ if (b.fade || !b.out || (b.gen || 0) !== gen) continue; if (Math.abs(b.x - x) < b.r + r){ const t = b.y - b.r; if (t < top) top = t; } } }
+  return top;
+}
 function outWalls(b){
   const r = b.r;
+  // the top of the screen is a ceiling, so a flung icon falls back into view
+  if (b.y < ST + r){ const vy = b.y - b.py; b.y = ST + r; if (vy < 0) b.py = b.y + vy * .3; }
   if (b.x < SL + r){ const vx = b.x - b.px; b.x = SL + r; if (vx < 0) b.px = b.x + vx * .3; }
   if (b.x > SR - r){ const vx = b.x - b.px; b.x = SR - r; if (vx > 0) b.px = b.x + vx * .3; }
   if (b.y > SB - r){ const vy = b.y - b.py; b.y = SB - r; if (vy > 0) b.py = b.y + vy * .2; b.px += (b.x - b.px) * .1; landed(b); }
@@ -561,7 +571,7 @@ function frame(now){
     const k = queue.length > 200 ? 5 : queue.length > 60 ? 3 : 1;
     for (let i = 0; i < k && queue.length; i++){
       const q = queue.shift(), hh = 1 / 60 / SUB;
-      const x = J.cx + (Math.random() - .5) * 360, y = TOP + NECK - 60 - q.r;
+      const x = J.cx + (Math.random() - .5) * 360, y = Math.min(TOP + NECK - 60 - q.r, pileTopAt(x, q.r) - q.r - 8);
       const b = addBody({r: q.r, coins: q.coins, url: q.url}, x, y, false);
       b.own = ownKeyFor(q.per); b.out = true;
       const vx = (Math.random() - .5) * 2400, vy = -(1500 + Math.random() * 1500);
@@ -571,7 +581,8 @@ function frame(now){
     spawnT = queue.length > 30 ? 0.03 : 0.07;
     save();
   }
-  if (phase === 'full' && FULL === 'keep') queue.length = 0;
+  if (!KEEPALL && phase === 'full' && FULL === 'keep') queue.length = 0;
+  if (KEEPALL && phase === 'full' && FULL !== 'reset' && queue.length) overflowNow(false);   // a full jar never holds gifts back
 
   // keepall: when the spilled pile reaches the top of the screen, pull the view back a little; at the smallest size, start a new layer on top
   if (KEEPALL && phase === 'over'){
@@ -592,7 +603,8 @@ function frame(now){
     // backup: the icons in the jar cover nearly all of it (a busy jar never sits still)
     let area = 0; for (const b of bodies) if (!b.fade && !b.out && b.touched) area += Math.PI * b.r * b.r;
     fullT = (top || area > JAR_AREA * (J.areaFull || 0.8)) ? fullT + dt : 0;
-    if (fullT > 0.8 && FULL === 'overflow'){ overflowNow(true); emit('full', {cups, total}); }
+    // with keepall, 'keep' still lets new gifts spill out instead of dropping them
+    if (fullT > 0.8 && (FULL === 'overflow' || (KEEPALL && FULL === 'keep'))){ overflowNow(true); emit('full', {cups, total}); }
     else if (fullT > 0.8){ phase = 'full'; phaseT = 0; cups++; updateCount(); save(); showBanner(true); jigV += 1.2; burst(J.cx, TOP + J.fullY, 60, '#ff80ab'); burst(J.cx, TOP + J.fullY, 40, '#fff59d'); emit('full', {cups, total}); }
   } else if (phase === 'full'){
     phaseT += dt;
