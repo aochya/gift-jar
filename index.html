@@ -100,7 +100,7 @@ const SIZE = numP('size', 0.6, 0.15, 1.5);
 const POS = P('pos', 'bc');
 const FULL_MODES = ['overflow', 'reset', 'keep'];
 let FULL = ['reset', 'keep'].includes(P('full', 'overflow')) ? P('full', 'overflow') : 'overflow';
-const FULL_KEY = 'giftjar:full:' + ((P('user', '') || '').replace(/^@/, '').toLowerCase() || 'local');   // what to do when full, chosen in the dock (reset.html); wins over full= in the URL
+const FULL_KEY = 'giftjar:full:' + ((P('user', '') || '').replace(/^@/, '').toLowerCase() || 'local') + (P('jar', 'mushroom') === 'cat' ? ':cat' : '');   // what to do when full, chosen in the dock (reset.html); wins over full= in the URL
 try { const f = localStorage.getItem(FULL_KEY); if (FULL_MODES.includes(f)) FULL = f; } catch {}
 const ICONS = P('icons', 'tiktok') === 'own' ? 'own' : 'tiktok';
 const GLASS = numP('glass', 0.2, 0, 1);
@@ -109,7 +109,7 @@ const DRAW = 2.12 + 0.45 * numP('pack', 1, 0, 1.5);
 const ISIZE = numP('isize', 0.6, 0.3, 2.5);
 const MAXPER = Math.round(numP('maxper', 0, 0, 100000));   // 0 = every icon of a combo
 const MAXB = Math.round(numP('max', 2500, 100, 6000));         // spilled icons on screen at once; the oldest fade out (icons inside the jar are never removed)
-const VERSION = '2027-01-01e';
+const VERSION = '2027-01-01f';
 // keepall=1: no gift icon is ever taken away. When the spilled icons reach the top of the screen, the whole view pulls back a little
 // (down to zoommin of the first size) so every icon still shows; after that, new icons pile up again on top of the old ones.
 const KEEPALL = P('keepall', '1') === '1';   // on for every jar: no gift icon is ever taken away (keepall=0 brings back the old fade-out)
@@ -763,10 +763,11 @@ function doUndo(){
 }
 let chan = null;
 try { chan = new BroadcastChannel('giftjar'); } catch {}
-function report(){ try { chan && chan.postMessage({type: 'state', user: USER, total, cups, icons: bodies.filter(b => !b.fade).length, canUndo: !!undoData, version: VERSION, full: FULL, phase}); } catch {} }
+function report(){ try { chan && chan.postMessage({type: 'state', user: USER, jar: JAR_NAME, total, cups, icons: bodies.filter(b => !b.fade).length, canUndo: !!undoData, version: VERSION, full: FULL, phase}); } catch {} }
 if (chan) chan.onmessage = ev => {
   const m = ev.data; if (!m || typeof m !== 'object' || m.type !== 'cmd') return;
   if (m.user && USER && m.user !== USER) return;
+  if ((m.jar || 'mushroom') !== JAR_NAME) return;   // each dock controls its own jar (a dock without jar= is the mushroom's)
   if (m.cmd === 'reset') doReset();
   else if (m.cmd === 'undo') doUndo();
   else if (m.cmd === 'ping') report();

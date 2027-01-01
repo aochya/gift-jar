@@ -26,21 +26,27 @@
 <script>
 {
   // Sends commands to the gift jar page (index.html) open in OBS. Works when this page comes from the same place as the jar.
-  const user = (new URLSearchParams(location.search).get('user') || '').replace(/^@/, '').toLowerCase();
   const $ = id => document.getElementById(id);
+  const Q = new URLSearchParams(location.search);
+  const user = (Q.get('user') || '').replace(/^@/, '').toLowerCase();
+  const jar = Q.get('jar') === 'cat' ? 'cat' : 'mushroom';   // jar=cat controls the cat jar; without it, the mushroom jar
+  const NAME = jar === 'cat' ? 'ネコびん' : 'キノコびん';
+  document.title = NAME + ' リセット';
+  $('reset').textContent = NAME + 'をリセット';
   let chan = null; try { chan = new BroadcastChannel('giftjar'); } catch {}
   let lastSeen = 0, undoUntil = 0, info = null;
-  const send = cmd => { try { chan && chan.postMessage({type: 'cmd', cmd, user: user || undefined}); } catch {} };
+  const send = cmd => { try { chan && chan.postMessage({type: 'cmd', cmd, jar, user: user || undefined}); } catch {} };
   if (chan) chan.onmessage = ev => {
     const m = ev.data; if (!m || m.type !== 'state') return;
     if (user && m.user && m.user !== user) return;
+    if ((m.jar || 'mushroom') !== jar) return;
     lastSeen = Date.now(); info = m; show();
   };
   function show(){
     const el = $('state');
     if (!chan){ el.className = 'ng'; el.textContent = 'このブラウザでは使えません'; return; }
-    if (Date.now() - lastSeen > 5000){ el.className = 'ng'; el.textContent = 'びんが見つかりません。OBS でびんのソースが動いているか、同じ GitHub Pages から開いているか確かめてください'; }
-    else { el.className = 'ok'; el.textContent = 'びんとつながっています（中のアイコン ' + Number(info.icons || 0).toLocaleString('ja-JP') + '個・合計 ' + Number(info.total || 0).toLocaleString('ja-JP') + ' コイン）'; }
+    if (Date.now() - lastSeen > 5000){ el.className = 'ng'; el.textContent = NAME + 'が見つかりません。OBS でびんのソースが動いているか、同じ GitHub Pages から開いているか確かめてください'; }
+    else { el.className = 'ok'; el.textContent = NAME + 'とつながっています（中のアイコン ' + Number(info.icons || 0).toLocaleString('ja-JP') + '個・合計 ' + Number(info.total || 0).toLocaleString('ja-JP') + ' コイン）'; }
     if (info && info.full && document.activeElement !== $('fullMode')) $('fullMode').value = info.full;
     $('undo').hidden = !(info && info.canUndo && Date.now() < undoUntil);
     const w = $('warn'), alive = Date.now() - lastSeen <= 5000;
@@ -48,9 +54,9 @@
     else if (alive && info.full && info.full !== 'overflow'){ w.hidden = false; w.textContent = 'いまは満タンになってもあふれない設定です。上の「満タンになったら」で「あふれる」を選ぶと、あふれます'; }
     else w.hidden = true;
   }
-  $('reset').onclick = () => { send('reset'); undoUntil = Date.now() + 60000; $('reset').textContent = 'リセットしました'; setTimeout(() => $('reset').textContent = 'びんをリセット', 1500); };
+  $('reset').onclick = () => { send('reset'); undoUntil = Date.now() + 60000; $('reset').textContent = 'リセットしました'; setTimeout(() => $('reset').textContent = NAME + 'をリセット', 1500); };
   $('fill').onclick = () => send('fill');
-  $('fullMode').onchange = () => { try { chan && chan.postMessage({type: 'cmd', cmd: 'full-mode', mode: $('fullMode').value, user: user || undefined}); } catch {} };
+  $('fullMode').onchange = () => { try { chan && chan.postMessage({type: 'cmd', cmd: 'full-mode', mode: $('fullMode').value, jar, user: user || undefined}); } catch {} };
   $('over').onclick = () => { send('overflow'); $('over').textContent = 'あふれさせました'; setTimeout(() => $('over').textContent = 'いますぐあふれさせる（配信に映ります）', 1500); };
   $('undo').onclick = () => { send('undo'); undoUntil = 0; show(); };
   setInterval(() => { send('ping'); show(); }, 2000);
